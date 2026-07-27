@@ -66,10 +66,20 @@ describe("desktop Codex authentication", () => {
       verificationUrl: "https://auth.openai.com/codex/device",
       userCode: "ABCD-EFGH"
     }));
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    expect(await manager.status()).toEqual(expect.objectContaining({
+    expect(await waitForSignedIn(manager)).toEqual(expect.objectContaining({
       state: "signed-in",
       method: "ChatGPT"
     }));
   });
 });
+
+async function waitForSignedIn(manager: CodexAuthManager) {
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    const status = await manager.status();
+    if (status.state === "signed-in") {
+      return status;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error("Timed out waiting for Codex device authentication");
+}

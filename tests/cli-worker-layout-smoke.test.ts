@@ -16,6 +16,21 @@ describe("CLI worker layout smoke", () => {
     const screen = new NativeTerminalScreen({ cols: 80, rows: 12, scrollback: 1000 });
     let screenWrites = Promise.resolve();
 
+    await mkdir(join(workspace, ".parallel-codex"), { recursive: true });
+    await writeFile(
+      join(workspace, ".parallel-codex", "config.toml"),
+      [
+        "[router]",
+        'defaultMode = "simple"',
+        "",
+        "[pairing]",
+        'main = "mock"',
+        'judge = "mock"',
+        'actor = "mock"',
+        'critic = "mock"'
+      ].join("\n") + "\n"
+    );
+
     const child = spawn(
       process.execPath,
       ["./node_modules/.bin/tsx", "src/cli.tsx", "--app-root", workspace, "--workspace", workspace],
