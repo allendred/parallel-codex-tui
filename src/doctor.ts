@@ -2,10 +2,10 @@ import { execFile } from "node:child_process";
 import { constants } from "node:fs";
 import { access } from "node:fs/promises";
 import { createConnection } from "node:net";
-import { delimiter, join } from "node:path";
+import { basename, delimiter, join } from "node:path";
 import { prepareAppRoot } from "./core/app-root.js";
 import { formatConfigErrorMessage } from "./core/config-errors.js";
-import { configPath, loadConfig, withUiThemeOverride, type AppConfig } from "./core/config.js";
+import { configPath, loadConfig, withUiThemeOverride, writeDefaultConfig, type AppConfig } from "./core/config.js";
 import { ensureDir, pathExists } from "./core/file-store.js";
 import { routerRuntimeDir } from "./core/paths.js";
 import { diagnoseRouterFailure } from "./core/router-audit.js";
@@ -17,6 +17,7 @@ import { formatTuiThemePreview } from "./tui/theme-preview.js";
 import { resolveTuiTheme } from "./tui/theme.js";
 import {
   diagnoseAgentCapabilities,
+  type CapabilityCommandResult,
   type CapabilityCommandRunner
 } from "./workers/capabilities.js";
 import { runLiveAgentProbes, type LiveAgentProbeOptions } from "./workers/live-probe.js";
@@ -44,14 +45,18 @@ export interface RuntimePreflightResult {
 
 export interface RuntimePreflightOptions {
   includeRouter?: boolean;
+  checkCodexAuthentication?: boolean;
   capabilityRunner?: CapabilityCommandRunner;
   capabilityTimeoutMs?: number;
+  authenticationRunner?: AuthenticationCommandRunner;
+  authenticationTimeoutMs?: number;
   systemProxy?: SystemProxyEndpoint | null;
   proxyConnector?: ProxyConnector;
 }
 
 type LoadedConfig = Awaited<ReturnType<typeof loadConfig>>;
 type ProxyConnector = (host: string, port: number) => Promise<boolean>;
+export type AuthenticationCommandRunner = CapabilityCommandRunner;
 
 export interface DoctorOptions {
   probeAgents?: boolean;
@@ -84,20 +89,17 @@ export async function runDoctor(
   lines.push(`workspace: ok (${preparedWorkspace})`);
 
   const localConfigPath = configPath(appRoot);
+  let configCreated = false;
   if (!(await pathExists(localConfigPath))) {
-    ok = false;
-    lines.push(`config: missing (${localConfigPath}; run parallel-codex-tui --init)`);
-    return {
-      ok,
-      text: `${lines.join("\n")}\n`
-    };
+    await writeDefaultConfig(appRoot);
+    configCreated = true;
   }
 
   let config: Awaited<ReturnType<typeof loadConfig>>;
   try {
     const loadedConfig = await loadConfig(appRoot);
     config = withUiThemeOverride(loadedConfig, options.theme ?? null);
-    lines.push(`config: ok (${localConfigPath})`);
+    lines.push(`config: ${configCreated ? "created" : "ok"} (${localConfigPath})`);
     lines.push(`theme: ok (${themeSummary(config.ui.theme, loadedConfig.ui.theme, options.theme ?? null)}; ${themeOverrideSummary(config.ui.colors)})`);
     const theme = resolveTuiTheme({ theme: config.ui.theme, colors: config.ui.colors });
     lines.push(`palette: ${themePaletteSummary(theme)}`);
@@ -107,6 +109,7 @@ export async function runDoctor(
     ok = false;
     lines.push(`config: invalid (${localConfigPath})`);
     lines.push(...formatConfigErrorMessage(error).split("\n").map((line) => `config error: ${line}`));
+    lines.push(...doctorNextSteps(lines));
     return {
       ok,
       text: `${lines.join("\n")}\n`
@@ -155,10 +158,49 @@ export async function runDoctor(
     lines.push("router live probe: not run (add --probe-router)");
   }
 
+  if (!ok) {
+    lines.push(...doctorNextSteps(lines));
+  }
+
   return {
     ok,
     text: `${lines.join("\n")}\n`
   };
+}
+
+function doctorNextSteps(lines: string[]): string[] {
+  const actions: string[] = [];
+
+  if (lines.some((line) => /^Node\.js: unsupported\b/i.test(line))) {
+    actions.push("Install Node.js 24.15 or newer.");
+  }
+  if (lines.some((line) => /^config: invalid\b/i.test(line))) {
+    actions.push("Fix the listed configuration fields, or rename the config file to regenerate the defaults.");
+  }
+  if (lines.some((line) => /^workspace permissions: denied\b/i.test(line))) {
+    actions.push("Choose a workspace your user account can read and write.");
+  }
+  if (lines.some((line) => /: missing$/i.test(line))) {
+    actions.push("Install or correct every CLI reported as missing.");
+  }
+  if (lines.some((line) => /^claude: missing\b/i.test(line))) {
+    actions.push("Install Claude Code or change Claude roles to an installed Provider.");
+  }
+  if (lines.some((line) => /capabilities: incompatible\b/i.test(line))) {
+    actions.push("Update the affected CLI or adjust its Provider capability profile.");
+  }
+  if (lines.some((line) => /: missing env [A-Za-z_][A-Za-z0-9_]*$/i.test(line))) {
+    actions.push("Set every required environment variable and restart the shell.");
+  }
+  if (lines.some((line) => /\bproxy: (?:unreachable|invalid)\b/i.test(line))) {
+    actions.push("Start the configured proxy or correct its URL.");
+  }
+  if (lines.some((line) => /\blive probe: failed\b/i.test(line))) {
+    actions.push("Resolve the reported authentication or connectivity error before running agents.");
+  }
+
+  actions.push("Run `parallel-codex-tui --doctor` again after making changes.");
+  return ["next steps:", ...[...new Set(actions)].map((action) => `- ${action}`)];
 }
 
 export async function runRuntimePreflight(
@@ -209,6 +251,17 @@ export async function runRuntimePreflight(
   lines.push(...capabilityDiagnostics.lines);
   ok = ok && capabilityDiagnostics.ok;
 
+  if (options.checkCodexAuthentication) {
+    const authentication = await diagnoseCodexAuthentication(config, env, {
+      includeRouter,
+      availableCommands,
+      runner: options.authenticationRunner,
+      timeoutMs: options.authenticationTimeoutMs
+    });
+    lines.push(...authentication.lines);
+    ok = ok && authentication.ok;
+  }
+
   const systemProxy = options.systemProxy !== undefined
     ? options.systemProxy
     : await detectMacSystemProxy();
@@ -223,6 +276,63 @@ export async function runRuntimePreflight(
   ok = ok && proxyDiagnostics.ok;
 
   return { ok, lines };
+}
+
+export async function diagnoseCodexAuthentication(
+  config: AppConfig,
+  env: NodeJS.ProcessEnv,
+  options: {
+    includeRouter: boolean;
+    availableCommands?: ReadonlySet<string>;
+    runner?: AuthenticationCommandRunner;
+    timeoutMs?: number;
+  }
+): Promise<RuntimePreflightResult> {
+  const commands = codexAuthenticationCommands(config, options.includeRouter);
+  const available = commands.filter((command) => (
+    !options.availableCommands || options.availableCommands.has(command)
+  ));
+  if (available.length === 0) {
+    return { ok: true, lines: [] };
+  }
+  if (codexCredentialConfigured(config, env, options.includeRouter)) {
+    return {
+      ok: true,
+      lines: ["codex authentication: ok (configured credentials)"]
+    };
+  }
+
+  const runner = options.runner ?? runAuthenticationCommand;
+  const timeoutMs = options.timeoutMs ?? 5000;
+  const results = await Promise.all(available.map((command) => (
+    runner(command, ["login", "status"], env, timeoutMs)
+  )));
+  const outputs = results.map((result) => stripTerminalControl(
+    `${result.stdout}\n${result.stderr}`
+  ));
+
+  if (outputs.some((output) => /\bnot logged in\b/i.test(output))) {
+    return {
+      ok: false,
+      lines: ["codex authentication: missing"]
+    };
+  }
+  if (results.every((result) => result.exitCode === 0)) {
+    const method = outputs
+      .map((output) => output.match(/logged in using\s+([^\r\n]+)/i)?.[1]?.trim())
+      .find(Boolean);
+    return {
+      ok: true,
+      lines: [`codex authentication: ok${method ? ` (${method})` : ""}`]
+    };
+  }
+  const reason = results.some((result) => result.timedOut)
+    ? "status check timed out"
+    : "status check unavailable";
+  return {
+    ok: true,
+    lines: [`codex authentication: warning (${reason})`]
+  };
 }
 
 export async function diagnoseProxyEnvironment(
@@ -391,6 +501,72 @@ function configuredCommands(config: Awaited<ReturnType<typeof loadConfig>>, incl
     }
   }
   return [...new Set(commands.filter((command) => command && command !== "mock"))];
+}
+
+function codexAuthenticationCommands(config: AppConfig, includeRouter: boolean): string[] {
+  const commands: string[] = [];
+  if (includeRouter && isCodexCommand(config.router.codex.command)) {
+    commands.push(config.router.codex.command);
+  }
+  for (const engine of configuredWorkerEngines(config)) {
+    const worker = workerProvider(config, engine).config;
+    if (worker.capabilities.profile === "codex" && isCodexCommand(worker.command)) {
+      commands.push(worker.command);
+    }
+  }
+  return [...new Set(commands)];
+}
+
+function isCodexCommand(command: string): boolean {
+  return basename(command).replace(/\.exe$/i, "").toLowerCase() === "codex";
+}
+
+function codexCredentialConfigured(
+  config: AppConfig,
+  env: NodeJS.ProcessEnv,
+  includeRouter: boolean
+): boolean {
+  const environments = includeRouter ? [config.router.codex.env] : [];
+  for (const engine of configuredWorkerEngines(config)) {
+    const worker = workerProvider(config, engine).config;
+    if (worker.capabilities.profile === "codex") {
+      environments.push(worker.model.env);
+    }
+  }
+  return environments.some((configured) => Object.entries(configured).some(([name, value]) => (
+    /^(?:OPENAI|CODEX)_[A-Z0-9_]*(?:API_)?KEY$/i.test(name)
+      && Boolean(renderEnvironmentValue(value, env).trim())
+  )));
+}
+
+function runAuthenticationCommand(
+  command: string,
+  args: string[],
+  env: NodeJS.ProcessEnv,
+  timeoutMs: number
+): Promise<CapabilityCommandResult> {
+  return new Promise((resolveResult) => {
+    execFile(command, args, {
+      env,
+      timeout: timeoutMs,
+      maxBuffer: 1024 * 1024
+    }, (error, stdout, stderr) => {
+      const numericCode = typeof error?.code === "number" ? error.code : null;
+      resolveResult({
+        exitCode: error ? numericCode ?? 1 : 0,
+        stdout,
+        stderr,
+        timedOut: Boolean(error?.killed)
+      });
+    });
+  });
+}
+
+function stripTerminalControl(value: string): string {
+  return value
+    .replace(/\u001b\][^\u0007]*(?:\u0007|\u001b\\)/g, "")
+    .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "")
+    .replace(/\r/g, "");
 }
 
 function themeOverrideSummary(colors: Awaited<ReturnType<typeof loadConfig>>["ui"]["colors"]): string {

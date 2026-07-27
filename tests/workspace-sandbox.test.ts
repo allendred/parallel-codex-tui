@@ -561,6 +561,31 @@ describe("ParallelWorkspaceManager", () => {
     });
   });
 
+  it("excludes feature-local dependency installs from staging and live integration", async () => {
+    const workspaceRoot = await mkdtemp(join(tmpdir(), "pct-workspace-dependencies-"));
+    const taskDir = join(workspaceRoot, ".parallel-codex", "sessions", "task-dependencies");
+    await writeText(join(workspaceRoot, "src", "app.ts"), "export const ready = false;\n");
+    await writeText(join(workspaceRoot, "node_modules", "existing", "package.json"), "{}\n");
+    const manager = new ParallelWorkspaceManager({ workspaceRoot, taskDir, dataDir: ".parallel-codex" });
+    const wave = await manager.prepareWave({ turnId: "0001", wave: 1, featureIds: ["0001-app"] });
+    const featureRoot = wave.featureDirs.get("0001-app") ?? "";
+
+    expect(await pathExists(join(featureRoot, "node_modules"))).toBe(false);
+
+    await writeText(join(featureRoot, "src", "app.ts"), "export const ready = true;\n");
+    await writeText(join(featureRoot, "node_modules", "generated", "package.json"), "{}\n");
+    await writeText(join(featureRoot, "packages", "tool", "node_modules", "nested", "package.json"), "{}\n");
+
+    const result = await manager.integrateWave(wave);
+
+    expect(result.changedPaths).toEqual(["src/app.ts"]);
+    expect(await readTextIfExists(join(workspaceRoot, "src", "app.ts"))).toBe("export const ready = true;\n");
+    expect(await pathExists(join(workspaceRoot, "node_modules", "generated"))).toBe(false);
+    expect(await pathExists(join(workspaceRoot, "packages", "tool", "node_modules"))).toBe(false);
+    expect(await pathExists(join(wave.integrationDir, "node_modules"))).toBe(false);
+    expect(await pathExists(join(wave.integrationDir, "packages", "tool", "node_modules"))).toBe(false);
+  });
+
   it("preserves a live edit that races after commit preflight but before path ownership", async () => {
     const workspaceRoot = await mkdtemp(join(tmpdir(), "pct-workspace-race-before-claim-"));
     const taskDir = join(workspaceRoot, ".parallel-codex", "sessions", "task-race-before-claim");

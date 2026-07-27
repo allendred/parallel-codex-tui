@@ -95,7 +95,11 @@ describe("Supervisor operations", () => {
       dataDir: ".parallel-codex",
       cwd: root,
       request: "private submitted request",
-      idempotencyKey: "ci:submit-1"
+      idempotencyKey: "ci:submit-1",
+      chatRoundId: "round-ci-submit-1",
+      chatConversationId: "conversation-ci-submit-1",
+      contextReferences: [{ kind: "file" as const, path: "src/app.ts" }],
+      contextSnapshotPath: join(root, ".parallel-codex", "context.md")
     };
 
     const first = await submitSupervisorRun(input, {
@@ -113,6 +117,19 @@ describe("Supervisor operations", () => {
       run: { status: "running", control: "detached", controller_active: false }
     });
     expect(first.run.run_id).toMatch(/^run-idem-[a-f0-9]{24}$/);
+    expect(first.run.chat_round_id).toBe("round-ci-submit-1");
+    await expect(readSupervisorRunRequest(supervisorRunFiles(join(
+      root,
+      ".parallel-codex",
+      "supervisor",
+      "runs",
+      first.run.run_id
+    )))).resolves.toMatchObject({
+      chat_round_id: "round-ci-submit-1",
+      chat_conversation_id: "conversation-ci-submit-1",
+      context_references: [{ kind: "file", path: "src/app.ts" }],
+      context_snapshot_path: join(root, ".parallel-codex", "context.md")
+    });
     expect(second).toMatchObject({ reused: true, run: { run_id: first.run.run_id } });
     expect(launches).toBe(1);
     expect(formatSupervisorSubmission(first)).toBe(

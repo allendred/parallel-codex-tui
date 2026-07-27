@@ -77,6 +77,23 @@ describe("validateJudgeArtifacts", () => {
     expect(report.contract.acceptance[0]?.id).toBe("A-001");
   });
 
+  it("does not treat hyphenated feature ids beginning with todo as placeholders", () => {
+    const report = validateJudgeArtifacts({
+      "requirements.md": "# Requirements\n\n- Build the application.\n",
+      "plan.md": "# Plan\n\n1. Implement the feature pipeline.\n",
+      "acceptance.md": "# Acceptance\n\n- The application tests pass.\n",
+      "actor-brief.md": [
+        "# Actor Brief",
+        "",
+        "- `todo-storage` runs after `focus-timer` and preserves its shared-file changes."
+      ].join("\n"),
+      "critic-brief.md": "# Critic Brief\n\nReview the integrated application.\n"
+    });
+
+    expect(report.state).toBe("valid");
+    expect(report.issues).toEqual([]);
+  });
+
   it("rejects duplicate ids and acceptance references to unknown requirements", () => {
     const report = validateJudgeArtifacts({
       "requirements.md": "# Requirements\n\n- [R-001] Build the game.\n- [R-001] Add controls.\n",

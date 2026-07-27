@@ -41,6 +41,31 @@ function runCli(args: string[], options: { env?: NodeJS.ProcessEnv } = {}): Prom
 }
 
 describe("CLI doctor", () => {
+  it("creates the default config on a brand-new installation and continues checking agents", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pct-cli-doctor-first-run-"));
+    const binDir = join(root, "bin");
+    const appRoot = join(root, "app");
+    const workspace = join(root, "workspace");
+
+    await mkdir(binDir, { recursive: true });
+    await writeExecutable(join(binDir, "codex"), codexCapabilityScript());
+    await writeExecutable(join(binDir, "claude"), claudeCapabilityScript());
+
+    const result = await runCli(["--app-root", appRoot, "--workspace", workspace, "--doctor"], {
+      env: {
+        PATH: `${binDir}${delimiter}${process.env.PATH ?? ""}`
+      }
+    });
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stderr).toBe("");
+    expect(result.stdout).toContain(`config: created (${join(appRoot, ".parallel-codex", "config.toml")})`);
+    expect(result.stdout).toContain("codex: ok");
+    expect(result.stdout).toContain("claude: ok");
+    await expect(pathExists(join(appRoot, ".parallel-codex", "config.toml"))).resolves.toBe(true);
+    await expect(pathExists(workspace)).resolves.toBe(true);
+  });
+
   it("reports a healthy initialized environment without starting the TUI", async () => {
     const root = await mkdtemp(join(tmpdir(), "pct-cli-doctor-ok-"));
     const binDir = join(root, "bin");
@@ -350,6 +375,9 @@ describe("CLI doctor", () => {
     expect(result.stdout).toContain("pct-missing-router-codex: missing");
     expect(result.stdout).toContain("pct-missing-worker-codex: missing");
     expect(result.stdout).toContain("pct-missing-worker-claude: missing");
+    expect(result.stdout).toContain("next steps:");
+    expect(result.stdout).toContain("- Install or correct every CLI reported as missing.");
+    expect(result.stdout).toContain("- Run `parallel-codex-tui --doctor` again after making changes.");
   });
 
   it("rejects an app root path that is an existing file without a stack trace", async () => {

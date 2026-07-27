@@ -1585,6 +1585,67 @@ describe("ProcessWorkerAdapter", () => {
     expect(status.native_session_id).toBe("fresh-123");
   });
 
+  it("falls back to a fresh native session when Claude reports a missing conversation", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pct-process-missing-session-fallback-"));
+    const filesDir = join(root, "critic-claude");
+    const promptPath = join(filesDir, "prompt.md");
+    const outputLogPath = join(filesDir, "output.log");
+    const statusPath = join(filesDir, "status.json");
+    const script = [
+      "const mode = process.argv[1];",
+      "if (mode === 'resume') {",
+      "  console.error('No conversation found with session ID: missing-123');",
+      "  process.exit(1);",
+      "}",
+      "console.log('fresh review');",
+      "console.log('session id: replacement-456');"
+    ].join("");
+    const retired: string[] = [];
+
+    await writeText(promptPath, "review prompt");
+
+    const adapter = new ProcessWorkerAdapter(process.execPath, ["-e", script, "normal"]);
+    const result = await adapter.run({
+      workerId: "critic-claude",
+      role: "critic",
+      engine: "mock",
+      cwd: root,
+      filesDir,
+      promptPath,
+      outputLogPath,
+      statusPath,
+      prompt: "review prompt",
+      nativeSession: {
+        engine: "mock",
+        role: "critic",
+        worker_id: "critic-claude",
+        session_id: "missing-123",
+        scope: "task",
+        cwd: root,
+        created_at: "2026-07-26T09:00:00.000Z",
+        last_used_at: "2026-07-26T09:30:00.000Z",
+        source: "output-detected"
+      },
+      nativeSessionConfig: {
+        enabled: true,
+        resumeArgs: ["-e", script, "resume", "{sessionId}"],
+        detectSessionId: true,
+        fallback: "new"
+      },
+      onNativeSessionRetired: (sessionId) => {
+        retired.push(sessionId);
+      }
+    });
+
+    expect(result.exitCode).toBe(0);
+    expect(retired).toEqual(["missing-123"]);
+    expect(await readTextIfExists(outputLogPath)).toContain("starting a fresh native session");
+    expect(await readJson(statusPath, WorkerStatusSchema)).toMatchObject({
+      state: "done",
+      native_session_id: "replacement-456"
+    });
+  });
+
   it("bounds in-memory resume diagnostics while preserving the full worker log", async () => {
     const root = await mkdtemp(join(tmpdir(), "pct-process-resume-bounded-output-"));
     const filesDir = join(root, "actor-mock");

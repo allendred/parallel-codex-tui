@@ -177,6 +177,8 @@ async function executeRequest(
   const common = {
     cwd: request.cwd,
     signal,
+    contextReferences: request.context_references,
+    contextSnapshotPath: request.context_snapshot_path,
     ...callbacks
   };
   switch (request.kind) {
@@ -258,7 +260,11 @@ async function persistRunMessage(
   await runtime.sessions.appendChatMessage({
     from: "system",
     text,
-    taskId: resultTaskId ?? requestedTaskId(request) ?? undefined
+    taskId: resultTaskId ?? requestedTaskId(request) ?? undefined,
+    ...("chat_conversation_id" in request
+      ? { conversationId: request.chat_conversation_id }
+      : {}),
+    ...(request.chat_round_id ? { roundId: request.chat_round_id } : {})
   });
 }
 

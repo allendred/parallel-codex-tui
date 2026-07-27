@@ -17,6 +17,14 @@ describe("task session details", () => {
       request_path: "turns/0001/user.md"
     });
     await writeText(join(taskDir, "turns", "0001", "user.md"), "实现输入可靠性\n并补齐测试\n");
+    await writeJson(join(taskDir, "turns", "0001", "selected-context.json"), {
+      version: 1,
+      path: join(taskDir, "chat-context", "round-1.md"),
+      references: [
+        { kind: "file", path: "src/input.ts" },
+        { kind: "worker", workerId: "actor-codex-0001-input" }
+      ]
+    });
     const workerDir = join(taskDir, "actor-codex-0001-input");
     await writeJson(join(workerDir, "status.json"), {
       worker_id: "actor-codex-0001-input",
@@ -57,6 +65,10 @@ describe("task session details", () => {
       expect.objectContaining({
         turnId: "0001",
         request: "实现输入可靠性 并补齐测试",
+        contextReferences: [
+          { kind: "file", path: "src/input.ts" },
+          { kind: "worker", workerId: "actor-codex-0001-input" }
+        ],
         workers: [expect.objectContaining({ id: "actor-codex-0001-input" })]
       })
     ]);

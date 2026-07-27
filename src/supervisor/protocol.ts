@@ -1,6 +1,8 @@
 import { z } from "zod";
 import {
+  ConversationIdSchema,
   EngineNameSchema,
+  MessageContextReferencesSchema,
   RouteDecisionSchema,
   TaskIdSchema,
   WorkerModelNameSchema,
@@ -34,7 +36,11 @@ const SupervisorRequestBaseSchema = z.object({
   app_root: z.string().min(1),
   workspace_root: z.string().min(1),
   data_dir: z.string().min(1),
-  created_at: z.string().datetime()
+  created_at: z.string().datetime(),
+  chat_round_id: z.string().min(1).max(192).optional(),
+  chat_conversation_id: ConversationIdSchema.nullable().optional(),
+  context_references: MessageContextReferencesSchema.optional(),
+  context_snapshot_path: z.string().min(1).optional()
 });
 
 export const SupervisorRunRequestSchema = z.discriminatedUnion("kind", [
@@ -123,6 +129,7 @@ export const SupervisorRunStateSchema = z.object({
   started_at: z.string().datetime().optional(),
   finished_at: z.string().datetime().optional(),
   task_id: TaskIdSchema.nullable().optional(),
+  chat_round_id: z.string().min(1).max(192).optional(),
   pid: z.number().int().positive().optional(),
   process_start_token: z.string().min(1).optional(),
   result: SupervisorRunResultSchema.optional(),

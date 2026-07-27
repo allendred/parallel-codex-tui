@@ -3,9 +3,11 @@ import { basename, dirname, join } from "node:path";
 import {
   NativeSessionSchema,
   RetiredNativeSessionSchema,
+  TurnSelectedContextSchema,
   TurnMetaSchema,
   WorkerStatusSchema,
   type EngineName,
+  type MessageContextReference,
   type NativeSession,
   type WorkerRole,
   type WorkerState
@@ -46,6 +48,7 @@ export interface TaskSessionTurnDetail {
   createdAt: string;
   request: string;
   workers: TaskSessionWorkerDetail[];
+  contextReferences?: MessageContextReference[];
 }
 
 export interface TaskSessionDetails {
@@ -110,11 +113,18 @@ async function readTaskTurns(taskDir: string): Promise<TaskSessionTurnDetail[]> 
         if (meta.turn_id !== entry.name) {
           return null;
         }
+        const selectedContext = await readJson(
+          join(dir, "selected-context.json"),
+          TurnSelectedContextSchema
+        ).catch(() => null);
         return {
           turnId: meta.turn_id,
           createdAt: meta.created_at,
-          request: compactTaskRequest(await readTextIfExists(join(dir, "user.md"))),
-          workers: []
+          request: normalizeTaskRequest(await readTextIfExists(join(dir, "user.md"))),
+          workers: [],
+          ...(selectedContext?.references.length
+            ? { contextReferences: selectedContext.references }
+            : {})
         };
       } catch {
         return null;
@@ -236,9 +246,8 @@ function taskSessionWorkerStage(worker: TaskSessionWorkerDetail): number {
   return ["main", "judge", "actor", "critic"].indexOf(worker.role);
 }
 
-function compactTaskRequest(request: string): string {
-  const value = request.replace(/\s+/g, " ").trim();
-  return value.length > 160 ? `${value.slice(0, 157)}...` : value;
+function normalizeTaskRequest(request: string): string {
+  return request.replace(/\s+/g, " ").trim();
 }
 
 function laterTimestamp(left: string, right?: string): string {

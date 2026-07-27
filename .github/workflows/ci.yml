@@ -56,3 +56,49 @@ jobs:
 
       - name: Check whitespace
         run: git diff --check
+
+  desktop:
+    name: Desktop (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - macos-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24.15.x"
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            apps/desktop/package-lock.json
+
+      - name: Install core dependencies
+        run: npm ci
+
+      - name: Install desktop dependencies
+        run: npm --prefix apps/desktop ci
+
+      - name: Build daemon and core
+        run: npm run build
+
+      - name: Typecheck desktop
+        run: npm run gui:typecheck
+
+      - name: Build desktop
+        run: npm --prefix apps/desktop run build
+
+      - name: Package desktop
+        working-directory: apps/desktop
+        run: npm exec electron-builder -- --dir
+
+      - name: Check whitespace
+        run: git diff --check

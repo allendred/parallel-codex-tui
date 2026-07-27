@@ -23,6 +23,8 @@ jobs:
   publish:
     name: Publish
     runs-on: ubuntu-latest
+    outputs:
+      release_version: ${{ steps.release.outputs.version }}
 
     steps:
       - name: Checkout
@@ -180,4 +182,67 @@ jobs:
             gh release upload "$RELEASE_VERSION" "$PACKAGE_TARBALL" --clobber
           else
             gh release create "$RELEASE_VERSION" "$PACKAGE_TARBALL" --verify-tag --title "$RELEASE_VERSION"
+          fi
+
+  desktop:
+    name: Desktop ${{ matrix.platform }}
+    needs: publish
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macOS
+            os: macos-latest
+            command: dist:mac
+          - platform: Linux
+            os: ubuntu-latest
+            command: dist:linux
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24.15.x"
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            apps/desktop/package-lock.json
+
+      - name: Install core dependencies
+        run: npm ci
+
+      - name: Install desktop dependencies
+        run: npm --prefix apps/desktop ci
+
+      - name: Build daemon and core
+        run: npm run build
+
+      - name: Typecheck desktop
+        run: npm run gui:typecheck
+
+      - name: Build desktop artifacts
+        run: npm --prefix apps/desktop run ${{ matrix.command }}
+
+      - name: Upload desktop artifacts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ needs.publish.outputs.release_version }}
+        run: |
+          FOUND=false
+          for ARTIFACT in apps/desktop/release/*; do
+            if [ -f "$ARTIFACT" ]; then
+              gh release upload "$RELEASE_VERSION" "$ARTIFACT" --clobber
+              FOUND=true
+            fi
+          done
+          if [ "$FOUND" != "true" ]; then
+            echo "No desktop artifacts were produced." >&2
+            exit 1
           fi

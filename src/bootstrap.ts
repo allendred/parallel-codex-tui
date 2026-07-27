@@ -31,7 +31,11 @@ export interface AppRuntime {
   recoveredTasks: InterruptedTaskRecovery[];
 }
 
-export async function createRuntime(appRoot: string, workspaceRoot = appRoot): Promise<AppRuntime> {
+export async function createRuntime(
+  appRoot: string,
+  workspaceRoot = appRoot,
+  options: { rememberWorkspace?: boolean } = {}
+): Promise<AppRuntime> {
   await prepareAppRoot(appRoot);
   if (!(await pathExists(configPath(appRoot)))) {
     await writeDefaultConfig(appRoot);
@@ -39,7 +43,9 @@ export async function createRuntime(appRoot: string, workspaceRoot = appRoot): P
   const config = await loadConfig(appRoot);
   const routerCwd = routerRuntimeDir(appRoot, config.dataDir);
   await ensureDir(routerCwd);
-  const preparedWorkspace = await prepareWorkspace(appRoot, workspaceRoot);
+  const preparedWorkspace = await prepareWorkspace(appRoot, workspaceRoot, {
+    remember: options.rememberWorkspace
+  });
   const index = await SessionIndex.open(preparedWorkspace, config.dataDir);
   try {
     await index.rebuildFromFiles();

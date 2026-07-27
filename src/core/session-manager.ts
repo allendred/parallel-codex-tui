@@ -39,6 +39,7 @@ import {
   ConversationIdSchema,
   type MainConversationArchive,
   MainConversationArchiveSchema,
+  type MessageContextReference,
   type MainConversationState,
   MainConversationStateSchema,
   type EngineName,
@@ -115,6 +116,13 @@ export interface AppendChatMessageInput {
   from: ChatRecord["from"];
   text: string;
   taskId?: string;
+  conversationId?: string | null;
+  roundId?: string;
+  contextReferences?: MessageContextReference[];
+}
+
+export interface ReadScopedChatHistoryOptions {
+  relatedRoundIds?: Iterable<string>;
 }
 
 export interface TaskTurn {
@@ -813,13 +821,21 @@ export class SessionManager {
   }
 
   async appendChatMessage(input: AppendChatMessageInput): Promise<void> {
-    const conversation = input.taskId ? null : await this.readMainConversationState();
+    const conversationId = input.taskId
+      ? undefined
+      : input.conversationId !== undefined
+        ? input.conversationId ?? undefined
+        : (await this.readMainConversationState())?.id;
     const record = ChatRecordSchema.parse({
       time: this.now().toISOString(),
       from: input.from,
       text: input.text,
       task_id: input.taskId,
-      conversation_id: conversation?.id
+      conversation_id: conversationId,
+      round_id: input.roundId,
+      ...(input.contextReferences?.length
+        ? { context_references: input.contextReferences }
+        : {})
     });
     await appendJsonLine(join(this.mainSessionDir(), "chat.jsonl"), record);
   }
@@ -833,33 +849,58 @@ export class SessionManager {
       ChatRecordSchema,
       boundedLimit
     );
-    return records.map((record) => ({
-      ...record,
-      text: sanitizePersistedMainMessage(record.from, record.text)
-    }));
+    return sanitizeChatRecords(records);
   }
 
-  async readScopedChatHistory(taskId: string | null, limit = 200): Promise<ChatRecord[]> {
+  async readScopedChatHistory(
+    taskId: string | null,
+    limit = 200,
+    options: ReadScopedChatHistoryOptions = {}
+  ): Promise<ChatRecord[]> {
     const boundedLimit = Number.isFinite(limit)
       ? Math.min(1000, Math.max(0, Math.trunc(limit)))
       : 200;
-    const conversation = taskId ? null : await this.readMainConversationState();
-    const records = await readRecentJsonLines(
-      join(this.mainSessionDir(), "chat.jsonl"),
-      ChatRecordSchema,
-      boundedLimit,
-      {
-        filter: (record) => taskId
-          ? record.task_id === taskId
-          : !record.task_id && (conversation
-            ? record.conversation_id === conversation.id
-            : !record.conversation_id)
+    if (boundedLimit === 0) return [];
+    const path = join(this.mainSessionDir(), "chat.jsonl");
+    const relatedRoundIds = new Set(options.relatedRoundIds ?? []);
+    if (taskId) {
+      const taskRecords = await readRecentJsonLines(path, ChatRecordSchema, boundedLimit, {
+        filter: (record) => record.task_id === taskId
+      });
+      for (const record of taskRecords) {
+        if (record.round_id) relatedRoundIds.add(record.round_id);
       }
-    );
-    return records.map((record) => ({
-      ...record,
-      text: sanitizePersistedMainMessage(record.from, record.text)
-    }));
+      const pairedRecords = relatedRoundIds.size === 0
+        ? []
+        : await readRecentJsonLines(path, ChatRecordSchema, boundedLimit, {
+            filter: (record) => !record.task_id
+              && Boolean(record.round_id && relatedRoundIds.has(record.round_id))
+          });
+      return sanitizeChatRecords(recentChatRecords([...taskRecords, ...pairedRecords], boundedLimit));
+    }
+
+    const conversation = await this.readMainConversationState();
+    const mainRecords = await readRecentJsonLines(path, ChatRecordSchema, boundedLimit, {
+      filter: (record) => !record.task_id && (conversation
+        ? record.conversation_id === conversation.id
+        : !record.conversation_id)
+    });
+    const candidateRoundIds = new Set(mainRecords
+      .map((record) => record.round_id)
+      .filter((roundId): roundId is string => Boolean(roundId)));
+    const movedRecords = candidateRoundIds.size === 0
+      ? []
+      : await readRecentJsonLines(path, ChatRecordSchema, boundedLimit, {
+          filter: (record) => Boolean(
+            record.task_id && record.round_id && candidateRoundIds.has(record.round_id)
+          )
+        });
+    for (const record of movedRecords) {
+      if (record.round_id) relatedRoundIds.add(record.round_id);
+    }
+    return sanitizeChatRecords(mainRecords.filter(
+      (record) => !record.round_id || !relatedRoundIds.has(record.round_id)
+    ));
   }
 
   taskFromId(taskId: string): TaskSession {
@@ -2562,6 +2603,25 @@ async function readRouteDecisionIfValid(routePath: string): Promise<RouteDecisio
   } catch {
     return null;
   }
+}
+
+function sanitizeChatRecords(records: ChatRecord[]): ChatRecord[] {
+  return records.map((record) => ({
+    ...record,
+    text: sanitizePersistedMainMessage(record.from, record.text)
+  }));
+}
+
+function recentChatRecords(records: ChatRecord[], limit: number): ChatRecord[] {
+  return records
+    .map((record, index) => ({ record, index }))
+    .sort((left, right) => (
+      left.record.time.localeCompare(right.record.time)
+      || Number(right.record.from === "user") - Number(left.record.from === "user")
+      || left.index - right.index
+    ))
+    .slice(-limit)
+    .map(({ record }) => record);
 }
 
 async function readTurnMetaIfValid(metaPath: string): Promise<TurnMeta | null> {

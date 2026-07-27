@@ -527,6 +527,54 @@ describe("SessionManager", () => {
     expect(persisted).toContain("tokens used");
   });
 
+  it("keeps a round response in the conversation where the request started", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pct-chat-round-scope-"));
+    const manager = new SessionManager({ projectRoot: root, dataDir: ".parallel-codex" });
+    const first = await manager.startNewMainConversation();
+    await manager.appendChatMessage({
+      from: "user",
+      text: "First request",
+      conversationId: first.id,
+      roundId: "round-pinned"
+    });
+    await manager.startNewMainConversation();
+    await manager.appendChatMessage({
+      from: "system",
+      text: "First response",
+      conversationId: first.id,
+      roundId: "round-pinned"
+    });
+
+    const records = (await manager.readChatHistory()).filter((record) => record.round_id === "round-pinned");
+    expect(records).toHaveLength(2);
+    expect(records.every((record) => record.conversation_id === first.id)).toBe(true);
+  });
+
+  it("reads an initial complex round as task history instead of Main history", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pct-chat-round-task-"));
+    const manager = new SessionManager({ projectRoot: root, dataDir: ".parallel-codex" });
+    const conversation = await manager.startNewMainConversation();
+    await manager.appendChatMessage({
+      from: "user",
+      text: "Build a feature",
+      conversationId: conversation.id,
+      roundId: "round-complex"
+    });
+    await manager.appendChatMessage({
+      from: "system",
+      text: "Feature complete",
+      taskId: "task-complex",
+      roundId: "round-complex"
+    });
+
+    await expect(manager.readScopedChatHistory("task-complex"))
+      .resolves.toEqual([
+        expect.objectContaining({ from: "user", text: "Build a feature" }),
+        expect.objectContaining({ from: "system", text: "Feature complete", task_id: "task-complex" })
+      ]);
+    await expect(manager.readScopedChatHistory(null)).resolves.toEqual([]);
+  });
+
   it("creates a complex task session with standard files", async () => {
     const root = await mkdtemp(join(tmpdir(), "pct-session-"));
     const manager = new SessionManager({

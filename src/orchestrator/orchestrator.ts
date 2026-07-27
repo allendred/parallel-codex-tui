@@ -26,8 +26,8 @@ import {
   type RouterExecutionProgress
 } from "../core/router.js";
 import type { SessionManager, TaskSession, TaskTurn, WorkerFiles } from "../core/session-manager.js";
-import { FeatureStatusSchema, RouteDecisionSchema, TaskMetaSchema, WorkerStatusSchema, type ChatRecord, type EngineName, type FeatureAssignment, type NativeSession, type RouteDecision, type RouterFallbackResolution, type TaskState, type WorkerRole, type WorkerStatus } from "../domain/schemas.js";
-import { getAdapter, type WorkerRegistry } from "../workers/registry.js";
+import { FeatureStatusSchema, RouteDecisionSchema, TaskMetaSchema, TurnSelectedContextSchema, WorkerStatusSchema, type ChatRecord, type EngineName, type FeatureAssignment, type MessageContextReference, type RouteDecision, type RouterFallbackResolution, type TaskState, type TurnSelectedContext, type WorkerRole, type WorkerStatus } from "../domain/schemas.js";
+import type { WorkerRegistry } from "../workers/registry.js";
 import { workerProvider } from "../workers/provider.js";
 import type { WorkerModelRunConfig, WorkerResult, WorkerRunSpec } from "../workers/types.js";
 import {
@@ -64,6 +64,7 @@ import {
   type JudgeValidationReport
 } from "./judge-artifacts.js";
 import { buildSupervisorSummary } from "./supervisor-summary.js";
+import { WorkerSessionRunner } from "./worker-session-runner.js";
 import { ParallelWorkspaceManager, WorkspaceMergeConflictError } from "./workspace-sandbox.js";
 
 const PREVIOUS_TURN_SUMMARY_LIMIT = 20;
@@ -82,6 +83,7 @@ const JUDGE_ARTIFACTS = [
 const FINAL_ACCEPTANCE_FILE = "final-acceptance.json";
 const FINAL_ACCEPTANCE_VALIDATION_FILE = "final-acceptance-validation.json";
 const COMPLETION_CONTRACT_FILE = "completion-contract.json";
+const TURN_SELECTED_CONTEXT_FILE = "selected-context.json";
 
 export interface HandleRequestInput {
   request: string;
@@ -96,6 +98,8 @@ export interface HandleRequestInput {
   onStatus?: (status: WorkerRunStatus) => void;
   onWorker?: (worker: WorkerLogRef) => void;
   roleSelection?: RoleExecutionSelection;
+  contextReferences?: MessageContextReference[];
+  contextSnapshotPath?: string;
 }
 
 export interface HandleTaskTurnInput extends HandleRequestInput {
@@ -273,6 +277,7 @@ class FeatureRunPausedError extends Error {
 export class Orchestrator {
   private readonly activeFeatureRuns = new Map<string, ActiveFeatureRun>();
   private readonly roleConfiguration: RoleConfigurationManager;
+  private readonly workerSessionRunner: WorkerSessionRunner;
 
   constructor(
     private readonly config: AppConfig,
@@ -284,6 +289,7 @@ export class Orchestrator {
     private readonly dependencies: OrchestratorDependencies = {}
   ) {
     this.roleConfiguration = dependencies.roleConfiguration ?? RoleConfigurationManager.transient(config);
+    this.workerSessionRunner = new WorkerSessionRunner(config, sessions, workers);
   }
 
   async handleRequest(input: HandleRequestInput): Promise<HandleRequestResult> {
@@ -336,6 +342,7 @@ export class Orchestrator {
       turn.dir,
       roleSelectionWithEngines(route, roleSelection)
     );
+    await this.recordTurnSelectedContext(executionInput, turn);
 
     return this.withTaskRunLease(task, () => this.runInitialTask(executionInput, task, route, turn, workers));
   }
@@ -398,6 +405,7 @@ export class Orchestrator {
         turn.dir,
         roleSelectionWithEngines(route, roleSelection)
       );
+      await this.recordTurnSelectedContext(input, turn);
       const workers: WorkerLogRef[] = [];
       return this.runPairTask({ ...input, roleSelection }, task, route, turn, workers);
     });
@@ -665,12 +673,19 @@ export class Orchestrator {
           await this.roleConfiguration.selectionForTask(task.dir)
         );
       await this.roleConfiguration.writeTurnSelection(turn.dir, roleSelection);
+      const selectedContext = await this.readTurnSelectedContext(turn);
       const executionInput: HandleRequestInput = {
         ...input,
         request,
         cwd: meta.cwd,
         retry: true,
-        roleSelection
+        roleSelection,
+        ...(selectedContext
+          ? {
+            contextReferences: selectedContext.references,
+            contextSnapshotPath: selectedContext.path
+          }
+          : {})
       };
       const workers: WorkerLogRef[] = [];
       input.onRoute?.(route);
@@ -2444,6 +2459,7 @@ export class Orchestrator {
       request: input.request,
       role: this.config.roles.main,
       context,
+      ...selectedContextPrompt(input),
       conversation: conversation.recent,
       conversationArchive: {
         path: conversationArchivePath,
@@ -2475,7 +2491,7 @@ export class Orchestrator {
     };
     this.recordWorker(input, workers, worker);
 
-    const result = await this.runWorkerWithNativeSession(engine, {
+    const result = await this.workerSessionRunner.run(engine, {
       workerId,
       role: "main",
       engine,
@@ -2521,7 +2537,8 @@ export class Orchestrator {
         workspaceDir: input.cwd,
         turn: await this.promptTurnContext(task, turn),
         role: this.config.roles.judge,
-        replan
+        replan,
+        ...selectedContextPrompt(input)
       })
     });
 
@@ -2534,7 +2551,7 @@ export class Orchestrator {
       statusPath: judge.statusPath
     });
 
-    const result = await this.runWorkerWithNativeSession(engine, {
+    const result = await this.workerSessionRunner.run(engine, {
       workerId: judge.workerId,
       role: "judge",
       engine,
@@ -2617,7 +2634,8 @@ export class Orchestrator {
         expectedCriterionIds: criterionIds,
         changedPaths,
         turn: await this.promptTurnContext(task, turn),
-        role: this.config.roles.judge
+        role: this.config.roles.judge,
+        ...selectedContextPrompt(input)
       })
     });
 
@@ -2631,7 +2649,7 @@ export class Orchestrator {
     });
 
     const initialJudge = this.workerFiles(task, taskWorkerId("judge", engine, turn.turnId));
-    const result = await this.runWorkerWithNativeSession(engine, {
+    const result = await this.workerSessionRunner.run(engine, {
       workerId: finalJudge.workerId,
       featureTitle,
       role: "judge",
@@ -2722,7 +2740,8 @@ export class Orchestrator {
         feature: featurePromptContext(feature),
         ...(isolatedWorkspace ? { workspaceDir } : {}),
         revision,
-        role: this.config.roles.actor
+        role: this.config.roles.actor,
+        ...selectedContextPrompt(input)
       })
     });
 
@@ -2738,6 +2757,17 @@ export class Orchestrator {
       statusPath: actor.statusPath
     });
 
+    const resumeFrom = featureScoped
+      ? await this.previousFeatureTurnWorker(
+        task,
+        "actor",
+        engine,
+        turn.turnId,
+        feature.id,
+        execution.modelConfig,
+        execution.modelKey
+      )
+      : await this.previousTurnWorker(task, "actor", engine, turn.turnId);
     const result = await this.runFeatureControlledWorker(engine, {
       workerId: actor.workerId,
       ...(featureScoped ? { featureId: feature.id } : {}),
@@ -2754,9 +2784,7 @@ export class Orchestrator {
       prompt: await readTextIfExists(actor.promptPath),
       modelConfig: execution.modelConfig,
       signal: input.signal
-    }, task, feature, featureScoped
-      ? undefined
-      : await this.previousTurnWorker(task, "actor", engine, turn.turnId));
+    }, task, feature, resumeFrom);
     ensureWorkerSuccess(result);
     await mirrorWorkerFileToFeature(join(actor.dir, "worklog.md"), feature.actorWorklogPath);
     await appendFeatureDialogue(feature, "actor.completed", "actor", "Actor completed feature work.", {
@@ -2807,7 +2835,8 @@ export class Orchestrator {
         turn: await this.promptTurnContext(task, turn),
         feature: featurePromptContext(feature),
         ...(isolatedWorkspace ? { workspaceDir } : {}),
-        role: this.config.roles.critic
+        role: this.config.roles.critic,
+        ...selectedContextPrompt(input)
       })
     });
 
@@ -2823,6 +2852,17 @@ export class Orchestrator {
       statusPath: critic.statusPath
     });
 
+    const resumeFrom = featureScoped
+      ? await this.previousFeatureTurnWorker(
+        task,
+        "critic",
+        engine,
+        turn.turnId,
+        feature.id,
+        execution.modelConfig,
+        execution.modelKey
+      )
+      : await this.previousTurnWorker(task, "critic", engine, turn.turnId);
     const result = await this.runFeatureControlledWorker(engine, {
       workerId: critic.workerId,
       ...(featureScoped ? { featureId: feature.id } : {}),
@@ -2839,9 +2879,7 @@ export class Orchestrator {
       prompt: await readTextIfExists(critic.promptPath),
       modelConfig: execution.modelConfig,
       signal: input.signal
-    }, task, feature, featureScoped
-      ? undefined
-      : await this.previousTurnWorker(task, "critic", engine, turn.turnId));
+    }, task, feature, resumeFrom);
     ensureWorkerSuccess(result);
     if (isolatedWorkspace) {
       await recoverWorkerFileFromWorkspace(
@@ -2889,7 +2927,8 @@ export class Orchestrator {
         waves,
         featureIds,
         turn: await this.promptTurnContext(task, turn),
-        role: this.config.roles.critic
+        role: this.config.roles.critic,
+        ...selectedContextPrompt(input)
       })
     });
 
@@ -2902,7 +2941,7 @@ export class Orchestrator {
       statusPath: critic.statusPath
     });
 
-    const result = await this.runWorkerWithNativeSession(engine, {
+    const result = await this.workerSessionRunner.run(engine, {
       workerId: critic.workerId,
       featureTitle: waveTitle,
       role: "critic",
@@ -2955,7 +2994,8 @@ export class Orchestrator {
         featureIds,
         review,
         turn: await this.promptTurnContext(task, turn),
-        role: this.config.roles.actor
+        role: this.config.roles.actor,
+        ...selectedContextPrompt(input)
       })
     });
 
@@ -2968,7 +3008,7 @@ export class Orchestrator {
       statusPath: actor.statusPath
     });
 
-    const result = await this.runWorkerWithNativeSession(engine, {
+    const result = await this.workerSessionRunner.run(engine, {
       workerId: actor.workerId,
       featureTitle: waveTitle,
       role: "actor",
@@ -3028,7 +3068,7 @@ export class Orchestrator {
 
     try {
       await updateFeatureStatus(feature, role === "actor" ? "actor_running" : "critic_running");
-      const result = await this.runWorkerWithNativeSession(engine, {
+      const result = await this.workerSessionRunner.run(engine, {
         ...spec,
         signal: controller.signal
       }, "task", resumeFrom);
@@ -3055,78 +3095,6 @@ export class Orchestrator {
         this.activeFeatureRuns.delete(key);
       }
     }
-  }
-
-  private async runWorkerWithNativeSession(
-    engine: EngineName,
-    spec: WorkerRunSpec,
-    scope: NativeSession["scope"] = "task",
-    resumeFrom?: WorkerFiles
-  ): Promise<WorkerResult> {
-    const adapter = getAdapter(this.workers, engine);
-    const workerFiles: WorkerFiles = {
-      workerId: spec.workerId,
-      dir: spec.filesDir,
-      promptPath: spec.promptPath,
-      outputLogPath: spec.outputLogPath,
-      statusPath: spec.statusPath
-    };
-    const currentSession = await this.sessions.readNativeSession(workerFiles);
-    const inheritedSession = !currentSession
-      && resumeFrom
-      && !(await this.sessions.hasRetiredNativeSession(workerFiles))
-      ? await this.sessions.readNativeSession(resumeFrom)
-      : null;
-    const candidateSession = currentSession ?? inheritedSession;
-    const storedSession = candidateSession && nativeSessionMatchesWorker(candidateSession, engine, spec.role, scope)
-      ? candidateSession
-      : null;
-    const writableDirs = spec.writableDirs?.length ? uniquePaths(spec.writableDirs) : undefined;
-    const existing = storedSession ? {
-      ...storedSession,
-      worker_id: spec.workerId,
-      role: spec.role,
-      engine,
-      scope,
-      cwd: spec.cwd,
-      ...(writableDirs ? { writable_dirs: writableDirs } : {})
-    } : null;
-    if (existing) {
-      await this.sessions.writeNativeSession(workerFiles, {
-        ...existing,
-        last_used_at: new Date().toISOString()
-      });
-    }
-
-    return adapter.run({
-      ...spec,
-      modelConfig: spec.modelConfig ?? workerProvider(this.config, engine).config.model,
-      nativeSession: existing,
-      nativeSessionConfig: workerProvider(this.config, engine).config.nativeSession,
-      onNativeSession: async (sessionId) => {
-        const now = new Date().toISOString();
-        const previous = await this.sessions.readNativeSession(workerFiles);
-        const compatiblePrevious = previous && nativeSessionMatchesWorker(previous, engine, spec.role, scope)
-          ? previous
-          : null;
-        const record: NativeSession = {
-          engine,
-          role: spec.role,
-          worker_id: spec.workerId,
-          session_id: sessionId,
-          scope,
-          cwd: spec.cwd,
-          ...(writableDirs ? { writable_dirs: writableDirs } : {}),
-          created_at: compatiblePrevious?.created_at ?? now,
-          last_used_at: now,
-          source: compatiblePrevious?.source ?? "output-detected"
-        };
-        await this.sessions.writeNativeSession(workerFiles, record);
-      },
-      onNativeSessionRetired: async (_sessionId, reason) => {
-        await this.sessions.retireNativeSession(workerFiles, summarizeRetirementReason(reason));
-      }
-    });
   }
 
   private workerFiles(task: TaskSession, workerId: string): WorkerFiles {
@@ -3159,6 +3127,77 @@ export class Orchestrator {
       }
       if (await this.sessions.hasRetiredNativeSession(worker)) {
         return undefined;
+      }
+    }
+    return undefined;
+  }
+
+  private async previousFeatureTurnWorker(
+    task: TaskSession,
+    role: "actor" | "critic",
+    engine: EngineName,
+    currentTurnId: string,
+    currentFeatureId: string,
+    modelConfig: WorkerModelRunConfig,
+    modelKey: string
+  ): Promise<WorkerFiles | undefined> {
+    const currentTurn = Number(currentTurnId);
+    const logicalFeatureId = featureIdWithoutTurn(currentFeatureId, currentTurnId);
+    if (!Number.isInteger(currentTurn) || currentTurn <= 1 || !logicalFeatureId) {
+      return undefined;
+    }
+
+    const entries = await readdir(task.dir, { withFileTypes: true }).catch(() => []);
+    const workerDirectories = new Set(
+      entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name)
+    );
+
+    for (let turn = currentTurn - 1; turn >= 1; turn -= 1) {
+      const turnId = String(turn).padStart(Math.max(4, currentTurnId.length), "0");
+      const featureId = `${turnId}-${logicalFeatureId}`;
+      let baseWorkerId = taskWorkerId(role, engine, turnId, featureId);
+      let expectedWorkerId = taskWorkerId(role, engine, turnId, featureId, modelKey);
+      let variants = [...workerDirectories].filter((workerId) => (
+        workerId === baseWorkerId || workerModelVariantOf(workerId, baseWorkerId)
+      ));
+      if (
+        variants.length === 0
+        && await turnUsesSinglePlannedFeature(task.dir, turnId, logicalFeatureId)
+      ) {
+        baseWorkerId = taskWorkerId(role, engine, turnId);
+        expectedWorkerId = taskWorkerId(role, engine, turnId, undefined, modelKey);
+        variants = [...workerDirectories].filter((workerId) => (
+          workerId === baseWorkerId || workerModelVariantOf(workerId, baseWorkerId)
+        ));
+      }
+      if (variants.length === 0) {
+        continue;
+      }
+
+      const candidates = await Promise.all(variants.map(async (workerId) => {
+        const worker = this.workerFiles(task, workerId);
+        return {
+          worker,
+          status: await readWorkerStatusIfValid(worker.statusPath)
+        };
+      }));
+      candidates.sort((left, right) => (
+        (right.status?.last_event_at ?? "").localeCompare(left.status?.last_event_at ?? "")
+        || right.worker.workerId.localeCompare(left.worker.workerId)
+      ));
+
+      const candidate = candidates[0];
+      if (!candidate || candidate.worker.workerId !== expectedWorkerId) {
+        return undefined;
+      }
+      if (candidate.status && !workerStatusMatchesModel(candidate.status, modelConfig)) {
+        return undefined;
+      }
+      if (await this.sessions.hasRetiredNativeSession(candidate.worker)) {
+        return undefined;
+      }
+      if (await pathExists(join(candidate.worker.dir, "native-session.json"))) {
+        return candidate.worker;
       }
     }
     return undefined;
@@ -3284,6 +3323,25 @@ export class Orchestrator {
     };
   }
 
+  private async recordTurnSelectedContext(
+    input: HandleRequestInput,
+    turn: Pick<TaskTurn, "dir">
+  ): Promise<void> {
+    if (!input.contextSnapshotPath || !input.contextReferences?.length) return;
+    await writeJson(join(turn.dir, TURN_SELECTED_CONTEXT_FILE), TurnSelectedContextSchema.parse({
+      version: 1,
+      path: input.contextSnapshotPath,
+      references: input.contextReferences
+    }));
+  }
+
+  private async readTurnSelectedContext(
+    turn: Pick<TaskTurn, "dir">
+  ): Promise<TurnSelectedContext | null> {
+    const path = join(turn.dir, TURN_SELECTED_CONTEXT_FILE);
+    return await pathExists(path) ? readJson(path, TurnSelectedContextSchema) : null;
+  }
+
   private async previousTurnSummaries(task: TaskSession, currentTurnId: string): Promise<string[]> {
     const turnsDir = join(task.dir, "turns");
     if (!(await pathExists(turnsDir))) {
@@ -3393,6 +3451,19 @@ function buildTaskQuestionContext(input: {
   }
 
   return lines.join("\n");
+}
+
+function selectedContextPrompt(input: HandleRequestInput): {
+  selectedContext?: { path: string; count: number };
+} {
+  return input.contextSnapshotPath && input.contextReferences?.length
+    ? {
+      selectedContext: {
+        path: input.contextSnapshotPath,
+        count: input.contextReferences.length
+      }
+    }
+    : {};
 }
 
 function buildMainConversationMemory(
@@ -3640,16 +3711,6 @@ async function readTaskMetaIfValid(metaPath: string) {
   }
 }
 
-function summarizeRetirementReason(reason: string): string {
-  const lines = reason
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-  const contextLine = lines.find((line) => /context window|ran out of room|clear earlier history|start a new thread/i.test(line));
-  const summary = contextLine ?? lines.at(-1) ?? "Native session retired";
-  return summary.length > 240 ? `${summary.slice(0, 237)}...` : summary;
-}
-
 function buildRevisionRequest(
   review: string,
   feature: FeatureChannel,
@@ -3669,11 +3730,18 @@ function buildRevisionRequest(
 }
 
 function criticReviewDecision(review: string): "approved" | "revision" | "missing" {
-  const lines = review.split(/\r?\n/).map((line) => line.trim());
-  if (lines.some((line) => /^(?:(?:#{1,6}|[-*+]|>)\s+)*(?:\*\*|__|`)?REVISION_REQUIRED(?:\b|$)/i.test(line))) {
+  const decisions = review
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .map((line) => line.replace(/^(?:(?:#{1,6}|[-*+]|>)\s+)*/, ""))
+    .map((line) => line.replace(/(?:\*\*|__|`)/g, "").trim())
+    .map((line) => line.match(
+      /^(?:(?:status|decision|verdict|状态|决定|结论|判定)\s*[:：]\s*)?[^\p{L}\p{N}_]*(REVISION_REQUIRED|APPROVED)(?:\b|$)/iu
+    )?.[1]?.toUpperCase());
+  if (decisions.includes("REVISION_REQUIRED")) {
     return "revision";
   }
-  if (lines.some((line) => /^(?:(?:#{1,6}|[-*+]|>)\s+)*(?:\*\*|__|`)?APPROVED(?:\b|$)/i.test(line))) {
+  if (decisions.includes("APPROVED")) {
     return "approved";
   }
   return "missing";
@@ -3777,6 +3845,46 @@ function workerModelKey(model: string): string {
   return createHash("sha256").update(model).digest("hex").slice(0, 8);
 }
 
+function featureIdWithoutTurn(featureId: string, turnId: string): string | null {
+  const prefix = `${turnId}-`;
+  return featureId.startsWith(prefix) && featureId.length > prefix.length
+    ? featureId.slice(prefix.length)
+    : null;
+}
+
+async function turnUsesSinglePlannedFeature(
+  taskDir: string,
+  turnId: string,
+  logicalFeatureId: string
+): Promise<boolean> {
+  const raw = await readTextIfExists(join(taskDir, "turns", turnId, "feature-plan.json"));
+  if (!raw.trim()) {
+    return false;
+  }
+  try {
+    const plan = parseFeaturePlan(JSON.parse(raw));
+    return plan.features.length === 1 && plan.features[0]?.id === logicalFeatureId;
+  } catch {
+    return false;
+  }
+}
+
+function workerModelVariantOf(workerId: string, baseWorkerId: string): boolean {
+  const prefix = `${baseWorkerId}-model-`;
+  return workerId.startsWith(prefix) && /^[a-f0-9]{8}$/.test(workerId.slice(prefix.length));
+}
+
+function workerStatusMatchesModel(status: WorkerStatus, modelConfig: WorkerModelRunConfig): boolean {
+  const recordedName = status.model_name?.trim() ?? "";
+  const requestedName = modelConfig.name.trim();
+  if (recordedName && requestedName && recordedName !== requestedName) {
+    return false;
+  }
+  const recordedProvider = status.model_provider?.trim() ?? "";
+  const requestedProvider = modelConfig.provider.trim();
+  return !(recordedProvider && requestedProvider && recordedProvider !== requestedProvider);
+}
+
 function selectedRoleModel(
   selection: RoleExecutionSelection | undefined,
   role: "actor" | "critic",
@@ -3806,15 +3914,6 @@ function workerTurnOrder(worker: WorkerLogRef): number {
   const taskTurn = worker.id.match(/-(\d{4,})(?:-model-[a-f0-9]{8})?$/)?.[1];
   const parsed = Number(featureTurn ?? waveTurn ?? taskTurn ?? "1");
   return Number.isInteger(parsed) && parsed > 0 ? parsed : 1;
-}
-
-function nativeSessionMatchesWorker(
-  session: NativeSession,
-  engine: EngineName,
-  role: WorkerRole,
-  scope: NativeSession["scope"]
-): boolean {
-  return session.engine === engine && session.role === role && session.scope === scope;
 }
 
 function tailText(text: string, lines: number): string {

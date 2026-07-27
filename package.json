@@ -1,6 +1,6 @@
 {
   "name": "parallel-codex-tui",
-  "version": "0.4.6",
+  "version": "0.4.7",
   "description": "A TypeScript TUI wrapper for routed parallel coding with Codex and Claude workers.",
   "license": "MIT",
   "type": "module",
@@ -27,7 +27,8 @@
     "node": ">=24.15.0"
   },
   "bin": {
-    "parallel-codex-tui": "dist/cli.js"
+    "parallel-codex-tui": "dist/cli.js",
+    "parallel-codexd": "dist/daemon-cli.js"
   },
   "files": [
     "dist/",
@@ -37,8 +38,14 @@
   ],
   "scripts": {
     "dev": "tsx src/cli.tsx",
+    "gui:dev": "npm run build && npm --prefix apps/desktop run dev",
+    "gui:build": "npm run build && npm --prefix apps/desktop run build",
+    "gui:package": "npm run build && npm --prefix apps/desktop run package",
+    "gui:dist:mac": "npm run build && npm --prefix apps/desktop run dist:mac",
+    "gui:dist:linux": "npm run build && npm --prefix apps/desktop run dist:linux",
+    "gui:typecheck": "npm --prefix apps/desktop run typecheck",
     "build": "tsc -p tsconfig.json",
-    "postbuild": "node -e \"require('node:fs').chmodSync('dist/cli.js', 0o755)\"",
+    "postbuild": "node -e \"for (const file of ['dist/cli.js', 'dist/daemon-cli.js']) require('node:fs').chmodSync(file, 0o755)\"",
     "prepack": "npm run build",
     "pretest": "node scripts/fix-node-pty-permissions.mjs",
     "pretest:stability": "node scripts/fix-node-pty-permissions.mjs",

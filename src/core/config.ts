@@ -1,6 +1,6 @@
 import { parse } from "@iarna/toml";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { z, type ZodOptional } from "zod";
 import { EngineNameSchema } from "../domain/schemas.js";
 import { pathExists, readTextIfExists, writeText } from "./file-store.js";
@@ -635,5 +635,9 @@ export async function writeDefaultConfig(projectRoot: string): Promise<void> {
 }
 
 async function readExampleConfig(): Promise<string> {
+  const configuredPath = process.env.PCT_CONFIG_TEMPLATE_PATH?.trim();
+  if (configuredPath) {
+    return readFile(resolve(configuredPath), "utf8");
+  }
   return readFile(new URL("../../.parallel-codex/config.example.toml", import.meta.url), "utf8");
 }

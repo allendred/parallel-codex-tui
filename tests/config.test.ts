@@ -179,6 +179,28 @@ describe("config", () => {
     expect(configText).toBe(exampleText);
   });
 
+  it("writes the packaged config template when an explicit path is provided", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pct-config-packaged-root-"));
+    const resources = await mkdtemp(join(tmpdir(), "pct-config-packaged-resources-"));
+    const templatePath = join(resources, "config.example.toml");
+    const templateText = '[ui]\ntheme = "graphite"\n';
+    await writeText(templatePath, templateText);
+    const previousPath = process.env.PCT_CONFIG_TEMPLATE_PATH;
+
+    try {
+      process.env.PCT_CONFIG_TEMPLATE_PATH = templatePath;
+      await writeDefaultConfig(root);
+    } finally {
+      if (previousPath === undefined) {
+        delete process.env.PCT_CONFIG_TEMPLATE_PATH;
+      } else {
+        process.env.PCT_CONFIG_TEMPLATE_PATH = previousPath;
+      }
+    }
+
+    expect(await readFile(join(root, ".parallel-codex", "config.toml"), "utf8")).toBe(templateText);
+  });
+
   it("loads TUI theme and color overrides", async () => {
     const root = await mkdtemp(join(tmpdir(), "pct-config-theme-"));
 

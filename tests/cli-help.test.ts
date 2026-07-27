@@ -5,6 +5,16 @@ describe("buildCliHelpText", () => {
   it("renders the theme list from the provided theme names", () => {
     const help = buildCliHelpText(["alpha", "beta"]);
 
+    expect(help).toContain("Quick start:");
+    expect(help).toContain("parallel-codex-tui");
+    expect(help).toContain("parallel-codex-tui --workspace ./my-project");
+    expect(help).toContain("parallel-codex-tui --doctor");
+    expect(help.indexOf("Quick start:")).toBeLessThan(help.indexOf("Common options:"));
+    expect(help).toContain("First launch creates the local config");
+    expect(help).toContain("Common options:");
+    expect(help).toContain("Setup and support:");
+    expect(help).toContain("Automation and recovery:");
+    expect(help).toContain("Advanced:");
     expect(help).toContain("Temporarily use a TUI theme: alpha, beta");
     expect(help).toContain("List built-in TUI theme palettes");
     expect(help).toContain("combine with --theme to filter");

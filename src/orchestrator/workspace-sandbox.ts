@@ -24,6 +24,7 @@ const COMMIT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
 const LIVE_COMMIT_PROTOCOL = "atomic-claim-v1";
 const HOST_METADATA_FILES = new Set([".DS_Store", "Thumbs.db", "desktop.ini"]);
 const HOST_METADATA_DIRECTORIES = new Set([".Spotlight-V100", ".Trashes", ".fseventsd"]);
+const GENERATED_DEPENDENCY_DIRECTORIES = new Set(["node_modules"]);
 
 export interface ParallelWorkspaceManagerOptions {
   workspaceRoot: string;
@@ -602,6 +603,9 @@ export class ParallelWorkspaceManager {
   private excludeRelativePath(path: string): boolean {
     const segments = path.split(sep);
     if (segments.includes(".git")) {
+      return true;
+    }
+    if (segments.some((segment) => GENERATED_DEPENDENCY_DIRECTORIES.has(segment))) {
       return true;
     }
     if (isHostMetadataPath(segments)) {

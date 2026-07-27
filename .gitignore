@@ -1,5 +1,8 @@
 node_modules/
 dist/
+apps/desktop/out/
+apps/desktop/release/
+apps/desktop/build/bundled-codex/
 .parallel-codex/config.toml
 .parallel-codex/role-configuration.json
 .parallel-codex/role-configuration.next.json
@@ -10,6 +13,8 @@ dist/
 .parallel-codex/exports/
 .parallel-codex/diagnostics/
 .parallel-codex/probes/
+.parallel-codex/architecture/
 .parallel-codex/workspaces.json
 docs/superpowers/
+.worktrees/
 npm-debug.log*

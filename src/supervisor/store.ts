@@ -103,6 +103,7 @@ export async function createSupervisorRun(
       workspace_root: request.workspace_root,
       created_at: now,
       updated_at: now,
+      ...(request.chat_round_id ? { chat_round_id: request.chat_round_id } : {}),
       ...(request.kind === "handle-request" ? {} : { task_id: request.task_id })
     });
     await rename(stagingFiles.dir, files.dir);

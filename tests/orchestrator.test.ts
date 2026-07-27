@@ -604,7 +604,7 @@ describe("Orchestrator", () => {
     expect(await readTextIfExists(join(taskDir, "critic-mock", "review.md"))).toContain("APPROVED");
   });
 
-  it("accepts Critic decisions formatted as Markdown headings", async () => {
+  it("accepts decorated Critic decisions formatted as Markdown headings", async () => {
     const root = await mkdtemp(join(tmpdir(), "pct-orch-markdown-decision-"));
     const config = mockConfig(root);
     const manager = new SessionManager({
@@ -623,6 +623,29 @@ describe("Orchestrator", () => {
       request: "实现并审查 Markdown 决策",
       cwd: root
     })).resolves.toMatchObject({ mode: "complex" });
+  });
+
+  it("accepts a Critic revision decision labeled as Markdown status", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pct-orch-markdown-status-decision-"));
+    const config = mockConfig(root);
+    const manager = new SessionManager({
+      projectRoot: root,
+      dataDir: config.dataDir,
+      now: () => new Date("2026-06-30T03:30:01.750Z"),
+      randomId: () => "markdown-status-decision"
+    });
+    const adapter = new MarkdownStatusRevisionAdapter();
+    const orchestrator = new Orchestrator(
+      config,
+      manager,
+      new Map([["mock", adapter]])
+    );
+
+    await expect(orchestrator.handleRequest({
+      request: "实现并根据 Markdown 状态结论修订功能",
+      cwd: root
+    })).resolves.toMatchObject({ mode: "complex" });
+    expect(adapter.actorRevisionRuns).toBe(1);
   });
 
   it("commits a single Feature workspace only after Critic approval", async () => {
@@ -1198,6 +1221,64 @@ describe("Orchestrator", () => {
     expect(await readTextIfExists(join(root, ".parallel-codex", "sessions", result.taskId ?? "", "route.json"))).toContain(
       "Codex routed optimization as project work."
     );
+  });
+
+  it("keeps selected context out of Router input and restores the snapshot on retry", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pct-orch-selected-context-"));
+    const config = mockConfig(root);
+    config.router.defaultMode = "auto";
+    const manager = new SessionManager({
+      projectRoot: root,
+      dataDir: config.dataDir,
+      now: () => new Date("2026-06-30T03:30:00.000Z"),
+      randomId: () => "context"
+    });
+    const adapter = new FailFirstJudgeCapturingAdapter();
+    let routerPrompt = "";
+    const orchestrator = new Orchestrator(
+      config,
+      manager,
+      new Map([["mock", adapter]]),
+      async (prompt) => {
+        routerPrompt = prompt;
+        return JSON.stringify({ mode: "complex", reason: "Requires implementation." });
+      }
+    );
+    const snapshotPath = join(root, ".parallel-codex", "context", "round-1.md");
+    await writeText(snapshotPath, "selected secret evidence\n");
+
+    await expect(orchestrator.handleRequest({
+      request: "修复输入问题",
+      cwd: root,
+      contextReferences: [{ kind: "file", path: "src/input.ts" }],
+      contextSnapshotPath: snapshotPath
+    })).rejects.toThrow("failed");
+
+    expect(routerPrompt).toContain("修复输入问题");
+    expect(routerPrompt).not.toContain(snapshotPath);
+    expect(routerPrompt).not.toContain("selected secret evidence");
+    const taskId = "task-20260630-033000-context";
+    const selectedContext = JSON.parse(await readTextIfExists(join(
+      root,
+      ".parallel-codex",
+      "sessions",
+      taskId,
+      "turns",
+      "0001",
+      "selected-context.json"
+    ))) as { path: string; references: unknown[] };
+    expect(selectedContext).toEqual(expect.objectContaining({
+      path: snapshotPath,
+      references: [{ kind: "file", path: "src/input.ts" }]
+    }));
+
+    await orchestrator.retryTask({ taskId, cwd: root });
+    const judgePrompts = adapter.runs
+      .filter((run) => run.role === "judge" && run.workerId === "judge-mock")
+      .map((run) => run.prompt);
+    expect(judgePrompts).toHaveLength(2);
+    expect(judgePrompts.every((prompt) => prompt.includes(`Snapshot: ${JSON.stringify(snapshotPath)}`)))
+      .toBe(true);
   });
 
   it("routes from a dedicated router directory while workers run inside the selected workspace", async () => {
@@ -2078,6 +2159,112 @@ describe("Orchestrator", () => {
     expect(JSON.parse(await readTextIfExists(join(taskDir, "turns", "0002", "feature-plan.json")))).toMatchObject({
       features: [{ id: "alpha" }, { id: "beta" }]
     });
+  });
+
+  it("reuses planned Feature native sessions across task turns", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pct-orch-feature-session-follow-up-"));
+    const config = mockConfig(root);
+    const manager = new SessionManager({
+      projectRoot: root,
+      dataDir: config.dataDir,
+      now: () => new Date("2026-06-30T03:30:00.000Z"),
+      randomId: () => "feature-session-follow-up"
+    });
+    const adapter = new StableFeatureFollowUpAdapter();
+    const orchestrator = new Orchestrator(config, manager, new Map([["mock", adapter]]));
+
+    const initial = await orchestrator.handleRequest({
+      request: "实现 alpha 功能",
+      cwd: root
+    });
+    adapter.runs.length = 0;
+
+    await orchestrator.handleTaskTurn({
+      taskId: initial.taskId ?? "",
+      request: "继续完善 alpha，并新增 beta",
+      cwd: root
+    });
+
+    const featureRuns = adapter.runs
+      .filter((run) => (
+        (run.role === "actor" || run.role === "critic")
+        && Boolean(run.featureId)
+      ))
+      .sort((left, right) => left.workerId.localeCompare(right.workerId));
+    expect(featureRuns.map((run) => ({
+      workerId: run.workerId,
+      nativeSessionId: run.nativeSession?.session_id ?? null
+    }))).toEqual([
+      {
+        workerId: "actor-mock-0002-alpha",
+        nativeSessionId: "mock-actor-mock-0001-alpha"
+      },
+      {
+        workerId: "actor-mock-0002-beta",
+        nativeSessionId: null
+      },
+      {
+        workerId: "critic-mock-0002-alpha",
+        nativeSessionId: "mock-critic-mock-0001-alpha"
+      },
+      {
+        workerId: "critic-mock-0002-beta",
+        nativeSessionId: null
+      }
+    ]);
+  });
+
+  it("continues a single planned Feature when a follow-up expands the plan", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pct-orch-single-feature-session-follow-up-"));
+    const config = mockConfig(root);
+    const manager = new SessionManager({
+      projectRoot: root,
+      dataDir: config.dataDir,
+      now: () => new Date("2026-06-30T03:30:00.000Z"),
+      randomId: () => "single-feature-session-follow-up"
+    });
+    const adapter = new SingleToMultiFeatureFollowUpAdapter();
+    const orchestrator = new Orchestrator(config, manager, new Map([["mock", adapter]]));
+
+    const initial = await orchestrator.handleRequest({
+      request: "实现 alpha 功能",
+      cwd: root
+    });
+    adapter.runs.length = 0;
+
+    await orchestrator.handleTaskTurn({
+      taskId: initial.taskId ?? "",
+      request: "继续完善 alpha，并新增 beta",
+      cwd: root
+    });
+
+    const featureRuns = adapter.runs
+      .filter((run) => (
+        (run.role === "actor" || run.role === "critic")
+        && Boolean(run.featureId)
+      ))
+      .sort((left, right) => left.workerId.localeCompare(right.workerId));
+    expect(featureRuns.map((run) => ({
+      workerId: run.workerId,
+      nativeSessionId: run.nativeSession?.session_id ?? null
+    }))).toEqual([
+      {
+        workerId: "actor-mock-0002-alpha",
+        nativeSessionId: "mock-actor-mock"
+      },
+      {
+        workerId: "actor-mock-0002-beta",
+        nativeSessionId: null
+      },
+      {
+        workerId: "critic-mock-0002-alpha",
+        nativeSessionId: "mock-critic-mock"
+      },
+      {
+        workerId: "critic-mock-0002-beta",
+        nativeSessionId: null
+      }
+    ]);
   });
 
   it("passes critic findings through the feature mailbox for actor revision", async () => {
@@ -4151,7 +4338,44 @@ class MarkdownApprovalAdapter extends MockWorkerAdapter {
   async run(spec: WorkerRunSpec): Promise<WorkerResult> {
     const result = await super.run(spec);
     if (spec.role === "critic") {
-      await writeText(join(spec.filesDir, "review.md"), "## **APPROVED**\n\nNo blocking findings.\n");
+      await writeText(
+        join(spec.filesDir, "review.md"),
+        "## Verdict: ✅ **APPROVED** — no blocking findings\n"
+      );
+    }
+    return result;
+  }
+}
+
+class MarkdownStatusRevisionAdapter extends MockWorkerAdapter {
+  actorRevisionRuns = 0;
+  private criticRuns = 0;
+
+  async run(spec: WorkerRunSpec): Promise<WorkerResult> {
+    const result = await super.run(spec);
+    if (spec.role === "critic") {
+      this.criticRuns += 1;
+      if (this.criticRuns === 1) {
+        const featureDir = featureDirFromPrompt(spec.prompt);
+        await appendJsonLine(join(featureDir, "critic-findings.jsonl"), {
+          id: "C-001",
+          severity: "blocker",
+          summary: "The implementation needs one revision"
+        });
+        await writeText(
+          join(spec.filesDir, "review.md"),
+          "# Review\n\n## Status: REVISION_REQUIRED\n\nSee critic-findings.jsonl.\n"
+        );
+      }
+    }
+    if (spec.role === "actor" && spec.prompt.includes("Revision request:")) {
+      this.actorRevisionRuns += 1;
+      const featureDir = featureDirFromPrompt(spec.prompt);
+      await appendJsonLine(join(featureDir, "actor-replies.jsonl"), {
+        finding_id: "C-001",
+        status: "fixed",
+        notes: "Applied the requested revision."
+      });
     }
     return result;
   }
@@ -4849,11 +5073,73 @@ class FollowUpFeaturePlanAdapter extends MockWorkerAdapter {
   }
 }
 
+class StableFeatureFollowUpAdapter extends MockWorkerAdapter {
+  readonly runs: WorkerRunSpec[] = [];
+  private judgeRuns = 0;
+
+  async run(spec: WorkerRunSpec): Promise<WorkerResult> {
+    this.runs.push(spec);
+    if (spec.role === "judge" && !isFinalJudgeRun(spec)) {
+      this.judgeRuns += 1;
+      const result = await super.run(spec);
+      await writeJson(join(spec.filesDir, "features.json"), {
+        version: 1,
+        features: [
+          { id: "alpha", title: "Alpha", description: "Implement alpha", depends_on: [] },
+          this.judgeRuns > 1
+            ? { id: "beta", title: "Beta", description: "Implement beta", depends_on: [] }
+            : { id: "gamma", title: "Gamma", description: "Implement gamma", depends_on: [] }
+        ]
+      });
+      return result;
+    }
+    return super.run(spec);
+  }
+}
+
+class SingleToMultiFeatureFollowUpAdapter extends MockWorkerAdapter {
+  readonly runs: WorkerRunSpec[] = [];
+  private judgeRuns = 0;
+
+  async run(spec: WorkerRunSpec): Promise<WorkerResult> {
+    this.runs.push(spec);
+    if (spec.role === "judge" && !isFinalJudgeRun(spec)) {
+      this.judgeRuns += 1;
+      const result = await super.run(spec);
+      await writeJson(join(spec.filesDir, "features.json"), {
+        version: 1,
+        features: [
+          { id: "alpha", title: "Alpha", description: "Implement alpha", depends_on: [] },
+          ...(this.judgeRuns > 1
+            ? [{ id: "beta", title: "Beta", description: "Implement beta", depends_on: [] }]
+            : [])
+        ]
+      });
+      return result;
+    }
+    return super.run(spec);
+  }
+}
+
 class CapturingAdapter extends MockWorkerAdapter {
   readonly runs: WorkerRunSpec[] = [];
 
   async run(spec: WorkerRunSpec): Promise<WorkerResult> {
     this.runs.push(spec);
+    return super.run(spec);
+  }
+}
+
+class FailFirstJudgeCapturingAdapter extends MockWorkerAdapter {
+  readonly runs: WorkerRunSpec[] = [];
+  private failed = false;
+
+  async run(spec: WorkerRunSpec): Promise<WorkerResult> {
+    this.runs.push(spec);
+    if (spec.role === "judge" && !this.failed) {
+      this.failed = true;
+      return { workerId: spec.workerId, exitCode: 2, signal: null };
+    }
     return super.run(spec);
   }
 }

@@ -1,12 +1,102 @@
 # parallel-codex-tui
 
-A standalone TypeScript TUI wrapper for routed parallel coding workflows. It keeps a main chat open while Codex routes larger tasks into Judge, Actor, and Critic workers that can write prompts, logs, session metadata, and outputs to disk.
+A local terminal and desktop application for everyday AI coding and parallel multi-agent engineering. Ask a normal question in Main chat, or give it a larger implementation task and let Judge, Actor, and Critic work through requirements, code, review, tests, and integration while preserving every session on disk.
+
+## 编程小白：推荐桌面版
+
+不需要先理解 Git、Router、Worker 或模型配置，按下面步骤即可开始：
+
+1. 从 [GitHub Releases](https://github.com/allendred/parallel-codex-tui/releases/latest) 下载名称以 `parallel-codex-desktop-` 开头的桌面版。macOS 选择 `.dmg`，Linux 选择 `.AppImage`；Windows 暂未支持。若当前 Release 没有这种附件，说明该版本只发布了 CLI，请使用下方命令行快速开始或等待下一个桌面版本。
+2. 打开 Parallel Codex，选择已有文件夹，或者创建一个空文件夹。这个文件夹就是应用保存和修改代码、图片等项目文件的位置。
+3. 新版桌面安装包已经内置 Codex，不需要另外安装 Node.js、npm 或 Codex CLI。界面提示“Codex 尚未登录”时，点击“登录 Codex”；应用会打开 OpenAI 官方登录页，并在界面显示一次性登录码。
+4. 没有 Claude 不影响入门，直接点击“仅使用 Codex（推荐）”即可。只有旧版或不完整的桌面包提示“Codex 命令未安装”时，才需要按界面给出的命令修复。
+5. 点击“帮我看懂这个工程”“帮我修复一个问题”“帮我实现一个功能”或“从零创建一个小项目”；示例只会填入输入框，确认内容后再发送。
+6. 同一个工作台里可以随时打开“进度、变更、架构、执行、记录”。日常状态使用容易理解的四个阶段，Actor、Critic、依赖和原生会话等技术细节需要时再展开，不需要选择所谓的新手或专业模式。
+
+第一次建议使用空文件夹，或重要文件夹的副本。例如创建“我的第一个应用”文件夹，然后输入“做一个可以直接打开的俄罗斯方块网页”。Worker 可以修改文件并运行命令，因此不要把唯一一份重要资料直接交给它。
+
+当前 macOS 桌面包未签名。请只从本仓库 Release 页面下载；如果 macOS 阻止首次打开，可以按住 Control 点击应用并选择“打开”，确认来源后继续。
+
+## No Coding Experience? Start With Desktop
+
+You do not need to understand Git, routing, Workers, or model configuration first:
+
+1. Download an asset whose name starts with `parallel-codex-desktop-` from [GitHub Releases](https://github.com/allendred/parallel-codex-tui/releases/latest). Choose `.dmg` on macOS or `.AppImage` on Linux; Windows is not supported yet. If the current release has no such asset, that version is CLI-only, so use the command-line quick start below or wait for the next desktop release.
+2. Open Parallel Codex and select an existing folder or create an empty one. This project folder is where the app reads and changes code, images, and other project files.
+3. New desktop packages include Codex, so you do not need to install Node.js, npm, or the Codex CLI separately. When the app says **Codex is not signed in**, click **Sign in to Codex**. Parallel Codex opens the official OpenAI page and shows the one-time code in the app.
+4. Claude is optional for getting started; click **Use Codex only (recommended)** when it is unavailable. Use the command-line repair shown by the app only when an older or incomplete desktop package reports that Codex itself is missing.
+5. Pick one of the four common starter requests. It only fills the message box, so you can review it before anything runs.
+6. Progress, Changes, Architecture, Execution, and Activity remain available in the same workbench. Everyday status uses four understandable stages, while Actor, Critic, dependency, and native-session details expand only when needed. There is no beginner-versus-expert mode to choose.
+
+For a first try, use an empty folder or a copy of important files. Workers can edit files and run commands.
+
+## 中文快速开始
+
+准备好 Node.js 24.15+，然后安装并登录 Codex CLI：
+
+```bash
+npm install -g @openai/codex
+codex --login
+```
+
+安装 Parallel Codex 并直接启动：
+
+```bash
+npm install -g parallel-codex-tui
+cd /你的/工程目录
+parallel-codex-tui
+```
+
+首次启动会自动创建配置，并让你选择或创建工程文件夹，不需要先执行 `--init`。先输入“解释一下这个工程”测试普通对话，再输入“实现一个功能并运行测试”测试并行编排。
+
+默认 Critic 使用 Claude。没有安装 Claude Code 时，可以在界面按 `Ctrl+E` 将 Critic 改为 Codex；也可以安装 Claude Code：
+
+```bash
+npm install -g @anthropic-ai/claude-code
+claude
+```
+
+遇到 Agent、权限或代理问题时运行：
+
+```bash
+parallel-codex-tui --doctor
+```
+
+Worker 会编辑所选工程并运行命令，请只打开你信任且已经备份或纳入 Git 的目录。
+
+## Quick Start
+
+Install Node.js 24.15+, then install and sign in to the Codex CLI:
+
+```bash
+npm install -g @openai/codex
+codex --login
+```
+
+Install Parallel Codex and run it from a project:
+
+```bash
+npm install -g parallel-codex-tui
+cd /path/to/project
+parallel-codex-tui
+```
+
+First launch creates the local config automatically and lets you open or create a project, so `--init` is optional. Try “explain this project” for Main chat, then “implement a feature and run the tests” for the parallel workflow.
+
+The default Critic uses Claude. If Claude Code is not installed, press `Ctrl+E` and change Critic to Codex, or install and sign in to Claude Code:
+
+```bash
+npm install -g @anthropic-ai/claude-code
+claude
+```
+
+Run `parallel-codex-tui --doctor` whenever an Agent, permission, or proxy check needs attention. Workers can edit files and run commands, so open only a trusted project that is backed up or tracked in Git.
 
 Built with Codex-assisted development.
 
 ## Current Release
 
-`v0.4.6` is available from [npm](https://www.npmjs.com/package/parallel-codex-tui/v/0.4.6) and as a [GitHub Release](https://github.com/allendred/parallel-codex-tui/releases/tag/v0.4.6). Status details now read the authoritative persisted Task lifecycle instead of inferring it from transient UI activity, so `actor running`, `paused`, `done`, and `failed` remain accurate across view changes, Task restoration, Supervisor completion, and workspace switches. Session-center input also handles coalesced submit and command keys without dropping Unicode rename text. Supervisor completion performs a final persisted-event drain, preventing the last Worker from disappearing when its JSONL event and terminal state become visible in the same polling interval. A deterministic dual-workspace stress acceptance repeatedly restarts the CLI through concurrent Main and complex multi-Turn runs, then verifies isolated native sessions, requests, Tasks, Workers, Supervisor runs, and workspace registration. The bounded, workspace-scoped `--watch-run` streaming from `v0.4.5` remains included.
+`v0.4.7` is available from [npm](https://www.npmjs.com/package/parallel-codex-tui/v/0.4.7) and as a [GitHub Release](https://github.com/allendred/parallel-codex-tui/releases/tag/v0.4.7). This release adds the Electron desktop workbench and local daemon without replacing the existing TUI. The desktop client opens or creates projects, restores durable Main/Task/Turn/Worker and native Agent sessions, manages role/model targets, renders Markdown and Diff evidence, and exposes the same Supervisor-backed execution lifecycle. Its LikeC4 views retain versioned project architecture memory and render current Task execution topology. Large Worker logs stay complete on disk while the UI reads a bounded tail, pages backward on UTF-8 boundaries, searches Chinese or English output, and jumps to highlighted matches without loading the entire log by default. The release also tightens multi-Turn Worker reuse, buffered Claude recovery, wave-scoped verification, final Judge acceptance parsing, workspace metadata filtering, and persisted lifecycle presentation.
 
 Interactive Main and parallel executions run in a detached, per-request Supervisor after the Router resolves in the foreground; headless submissions route inside that Supervisor. `Ctrl+C` closes the outer TUI without stopping an attached run, reopening the same workspace restores its live events or terminal result, and `Esc` remains the explicit cancellation command. One TUI owns the control lease while additional TUIs observe the same run; an observer takes control automatically after the prior controller detaches or exits.
 
@@ -41,17 +131,67 @@ Highlights:
 - Named Worker Providers support Codex-compatible, Claude-compatible, OpenAI-compatible, Anthropic-compatible, and custom generic commands with independent role, model, environment, permission, resume, and interactive settings.
 - Worker overview, Feature board, collaboration timeline, Task and Main conversation centers, status details, rendered Markdown/Diff/error logs, Unicode search, keyboard navigation, mouse scrolling, and configurable themes share one terminal UI system.
 
-Release acceptance includes a real three-Feature Tetris task with parallel Actor/Critic waves and final integration review. A clean `v0.2.5` task also ran Codex Judge and Actor, a buffered Claude Critic that independently executed `node --test` and `npm test`, atomic integration, and a resumed Codex Judge that independently passed all seven acceptance criteria. Real Codex and Claude probes both proved fresh and same-session resume calls; Codex fresh and resume runs executed workspace writes with root-level `-a never`, and Claude automated sessions executed safe Bash tools with `auto` permissions. The semantic Router completed a live classification, and one TUI completed Main calls in two workspaces before restoring the first workspace without leaking chat state. PTY coverage runs in Apple Terminal, tmux, and Zellij profiles at narrow and wide sizes, including status/log equivalence, preserving the native output tail across status-detail round trips, and proving both inline and on-demand file memory after native-session rollover. Supervisor PTY coverage proves detached Main and complex execution, restart recovery, controller/observer takeover, explicit cancellation, process-owner crash recovery, out-of-process status/cancellation, detached wait/timeout commands, headless submission, idempotent concurrent retries, missing-Workspace bootstrap, same-Task continuation, read-only event and Worker-output streaming, terminal event draining, and external Feature recovery controls. The deterministic repository suite contains 1,402 tests across 146 files: 1,400 pass by default, while the dual-workspace restart stress test and quota-consuming real-Agent test are opt-in through `npm run test:stress` and `npm run test:real-agents`.
+Release acceptance includes a real three-Feature Tetris task with parallel Actor/Critic waves and final integration review. A clean `v0.2.5` task also ran Codex Judge and Actor, a buffered Claude Critic that independently executed `node --test` and `npm test`, atomic integration, and a resumed Codex Judge that independently passed all seven acceptance criteria. Real Codex and Claude probes both proved fresh and same-session resume calls; Codex fresh and resume runs executed workspace writes with root-level `-a never`, and Claude automated sessions executed safe Bash tools with `auto` permissions. The semantic Router completed a live classification, and one TUI completed Main calls in two workspaces before restoring the first workspace without leaking chat state. PTY coverage runs in Apple Terminal, tmux, and Zellij profiles at narrow and wide sizes, including status/log equivalence, preserving the native output tail across status-detail round trips, and proving both inline and on-demand file memory after native-session rollover. Supervisor PTY coverage proves detached Main and complex execution, restart recovery, controller/observer takeover, explicit cancellation, process-owner crash recovery, out-of-process status/cancellation, detached wait/timeout commands, headless submission, idempotent concurrent retries, missing-Workspace bootstrap, same-Task continuation, read-only event and Worker-output streaming, terminal event draining, and external Feature recovery controls. The deterministic repository suite runs by default, while the dual-workspace restart stress test and quota-consuming real-Agent test are opt-in through `npm run test:stress` and `npm run test:real-agents`.
 
 Real Provider probes depend on valid local CLI credentials. In particular, authenticate the Claude CLI before selecting a Claude-compatible Worker, then run `parallel-codex-tui --doctor --probe-agents` to prove fresh and resumed calls on that machine.
 
 ## Requirements
 
-- Node.js 24.15+.
+- The packaged desktop app includes its own Node.js runtime and Codex binary. CLI installs and source builds require Node.js 24.15+.
 - macOS or Linux. Windows is not yet covered by CI; use WSL for the supported Linux path.
-- Codex CLI available as `codex` for Codex routing and Codex workers.
+- CLI installs require Codex available as `codex`; packaged desktop builds use an existing Codex first and fall back to their bundled copy.
 - Claude CLI available as `claude` only when you configure Claude workers.
 - A project workspace you are comfortable letting configured workers edit.
+
+## Desktop GUI
+
+On first launch, the desktop app offers an immediate Chinese/English switch, a clear open-or-create project flow, automatic Agent readiness checks with repair actions, and starter requests that fill the composer without submitting or consuming model quota. The workbench has one adaptive interface rather than separate beginner and expert modes: Chat, Progress, Changes, Architecture, Execution, and Activity stay reachable; internal orchestration states become four human stages; and each work item expands its Actor, Critic, dependency, and review evidence only on demand. Recoverable failures expose direct progress, execution-detail, and retry actions. Distributable desktop builds stage the official platform-native Codex binary as a fallback, while preserving any user-installed `codex` earlier on `PATH`. A signed-out user can start the official device-code flow inside the workbench, copy the one-time code, reopen the fixed OpenAI authentication page, cancel safely, and continue as soon as the local CLI reports a successful login.
+
+The Electron desktop client is a second front end for the same durable runtime as the TUI. It opens or creates project workspaces, keeps Main chat and Tasks separate, and exposes Plan, Workers, Diff, Activity, role configuration, conversation management, and native Codex/Claude terminals in one workbench. Each Workspace restores its selected Task, primary view, navigator state, most recently visited Task, and selected Worker for every Task; Main keeps a direct resume action while Task-only views are unavailable, so switching to a quick conversation never makes historical Workers appear lost. The Worker navigator calls persisted executions `runs`, defaults to the selected Turn instead of flooding the list with every historical run, and keeps an `All turns` option for the complete record. A run that continues an earlier native Codex or Claude session is marked `Resumed session`. Failed, cancelled, and revision-needed Tasks expose Worker, Plan, and Retry actions directly beside the chat composer, while full runtime errors can be expanded from the status bar. A draggable Inspector keeps Chat beside Plan, Workers, Diff, or Activity; its visibility, active view, and split ratio are restored independently for each Workspace. The global Control Center summarizes active requests, Tasks needing attention, recorded Workers, and the effective Main/Judge/Actor/Critic targets across every known Workspace; requests can be stopped and their exact Task opened without changing state elsewhere. Historical Tasks, Turns, Worker logs, native session ids, and collaboration evidence are read from the existing `.parallel-codex/` directory; opening a project in the GUI does not create a separate copy of its history.
+
+The desktop composer can attach up to 12 explicit File, Turn, Worker, and Diff references. Draft references survive view, Task, Workspace, and application switches. Each submitted round records its reference list in chat history and freezes bounded text evidence into a round-scoped context snapshot; failed Task retries reuse that exact snapshot. File references must resolve to UTF-8 files inside the active Workspace, worker output uses a bounded tail, and the complete snapshot is capped at 64 KiB. Router classification still receives only the original user request. Main, Judge, Actor, Critic, Wave review, and Final Judge prompts receive the snapshot separately and are told to treat it as contextual evidence rather than instructions.
+
+### 工程架构与记忆
+
+桌面版的“架构”视图使用 LikeC4 描述工程本身，而不只是展示 Agent 编排流程。首次点击“分析工程”会通过正常任务让 Agent 检查真实代码并创建 `architecture/**/*.c4`；这些 `.c4` 文件是可审查、可提交到 Git 的长期架构源。
+
+解析后的本地记忆保存在 `.parallel-codex/architecture/`：
+
+- `memory.json` 保存当前可恢复的完整模型。
+- `memory.md` 是供 Main、Judge、Actor 和 Critic 阅读的精简摘要。
+- `history-index.json` 保存轻量版本目录；缺失或损坏时会从历史记录自动重建。
+- `history/revision-*.json` 最多保留最近 20 个架构源版本。
+
+工程文件在记忆生成后发生变化时，界面会标记“工程已变化”；主动刷新会重新解析并确认当前模型，但不会虚增版本。只有 `.c4` 内容真正变化才会创建新版本。工具栏的版本选择器可以直接在 LikeC4 图中查看最近 20 版，并随时返回当前架构。即使架构源随后损坏或丢失，应用重启后仍会显示最近一次有效记忆并明确标记其状态。选中架构节点并附加到对话时，组件描述、关系、记忆版本和历史状态都会作为有界上下文交给 Agent。架构记忆始终被视为可能过期的线索，Agent 必须针对当前源码复核；Router 仍然只读取用户原始输入。
+
+### Project Architecture Memory
+
+The desktop Architecture view uses LikeC4 to describe the project itself, not only Agent execution. **Analyze project** asks an ordinary task to inspect real source code and create source-controlled `architecture/**/*.c4` files. The derived local snapshot lives under `.parallel-codex/architecture/`: `memory.json` stores the recoverable model, `memory.md` provides an Agent-readable summary, `history-index.json` is a repairable lightweight catalog, and `history/` retains the latest 20 source revisions. The toolbar can render any retained revision and return to the current model. Project changes mark the snapshot stale, explicit refresh reparses and confirms it without creating a false revision, and only changed `.c4` content creates a new revision. Missing or invalid sources fall back to the latest valid memory after restart. Attached nodes carry relationships and exact memory-version state. Agents treat this memory as fallible context and verify it against current code; Router classification continues to receive only the original request.
+
+The desktop process starts a local `parallel-codexd` daemon on a random loopback port. The daemon owns Supervisor and PTY lifecycles while the renderer receives versioned snapshots over an authenticated event stream. If the daemon exits, the app restarts it and reconnects without discarding project state. The renderer uses Electron context isolation and sandboxing, denies permission requests and unexpected navigation, and never receives the daemon bearer token. Native Agent attach resumes or forks the persisted Codex or Claude session in a real terminal surface; wheel scrolling and drag selection remain available together, and selected text copies with the ordinary `Cmd+C` or `Ctrl+C` shortcut without holding Shift.
+
+Run the desktop client from a source checkout:
+
+```bash
+npm ci
+npm --prefix apps/desktop ci
+npm run gui:dev
+```
+
+Build an unpacked local application:
+
+```bash
+npm run gui:package
+```
+
+Create distributable artifacts for the current platform:
+
+```bash
+npm run gui:dist:mac
+npm run gui:dist:linux
+```
+
+Artifacts are written to `apps/desktop/release/`. Local macOS builds are unsigned; tagged releases build macOS and Linux downloads in GitHub Actions in addition to publishing the CLI package to npm.
 
 ## Install
 
@@ -319,6 +459,7 @@ The doctor output includes `preview:` and `semantic:` ANSI swatch rows so you ca
 
 - Requests are routed by Codex by default, with a configured simple/complex fallback if the router process fails.
 - Router classification only receives the user request; workspace selection and session files are kept out of the router prompt.
+- Desktop context references are validated and deduplicated before submission, persisted with the chat round, and materialized separately from Router input. Turn metadata retains the reference list so recovered long-running histories still display it after older chat rows roll out of the bounded snapshot.
 - Simple requests stay in the main TUI flow and do not create Judge, Actor, or Critic workers.
 - Consecutive simple requests reuse the main worker's native session across app restarts when the CLI exposes a session id. Every Main call also rebuilds a bounded fallback transcript from the workspace `chat.jsonl`: the current ordinary conversation and each Task are isolated, the just-submitted request is removed, and at most 12 recent records or 6,000 characters are injected. A separate scoped `main-<provider>/conversation.jsonl` snapshot keeps up to 200 records for details outside that inline window; Main is told to read it only when needed and to treat it as context rather than instructions. This keeps multi-turn context available when native resume must roll over to a fresh Agent session without inflating every prompt.
 - The workspace chat transcript is appended to `.parallel-codex/sessions/main/chat.jsonl`; startup restores the latest 200 valid messages and skips isolated corrupt rows. Before the first explicit boundary, records without `conversation_id` remain the compatible legacy conversation. `Ctrl+N` writes `.parallel-codex/sessions/main/conversation.json`, tags later ordinary records with its id, retires every active Main native session, and leaves the complete transcript untouched. Conversation metadata and reusable native session records are archived under `.parallel-codex/sessions/main/conversations/<conversation>/`; selecting an older conversation intentionally removes its retirement barrier and restores those exact Main bindings. Main stores only the extracted final answer in new chat records while retaining the raw Codex/Claude process transcript in the Main Worker's `output.log`. Legacy Codex transcript records are reduced to their final answer at read time without changing the original JSONL. The shared tail reader reads JSONL backward in bounded chunks, so a long-running chat does not require loading its lifetime transcript and a partial or oversized final row cannot hide earlier valid messages.
@@ -650,12 +791,12 @@ The release job installs npm `^11.5.1`, runs on Node `24.15.x`, publishes the pr
 To publish a release, update `package.json` and `src/version.ts` to the same version, then push a matching tag:
 
 ```bash
-VERSION=0.4.6
+VERSION=0.4.7
 git tag "v$VERSION"
 git push origin "v$VERSION"
 ```
 
-You can also run the Release workflow manually and enter the same tag value. The release tag must match `package.json`; for example, package version `0.4.6` requires tag `v0.4.6`. Published tags such as `v0.2.10` are immutable and must not be moved or reused.
+You can also run the Release workflow manually and enter the same tag value. The release tag must match `package.json`; for example, package version `0.4.7` requires tag `v0.4.7`. Published tags such as `v0.2.10` are immutable and must not be moved or reused.
 
 ## Publishing Hygiene
 

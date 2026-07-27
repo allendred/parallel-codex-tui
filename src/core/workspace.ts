@@ -45,14 +45,20 @@ export async function resolveWorkspaceSelection(input: WorkspaceSelectionInput):
   return latest ? latest.path : input.cwd;
 }
 
-export async function prepareWorkspace(appRoot: string, workspaceRoot: string): Promise<string> {
+export async function prepareWorkspace(
+  appRoot: string,
+  workspaceRoot: string,
+  options: { remember?: boolean } = {}
+): Promise<string> {
   const resolved = resolveWorkspacePath(process.cwd(), workspaceRoot);
   if ((await pathExists(resolved)) && !(await pathIsDirectory(resolved))) {
     throw new Error(`Workspace path exists but is not a directory: ${resolved}`);
   }
   await ensureDir(resolved);
   await ensureDir(join(resolved, ".parallel-codex"));
-  await rememberWorkspace(appRoot, resolved);
+  if (options.remember !== false) {
+    await rememberWorkspace(appRoot, resolved);
+  }
   return resolved;
 }
 

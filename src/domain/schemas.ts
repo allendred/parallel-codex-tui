@@ -240,12 +240,61 @@ export const MainConversationArchiveSchema = z.object({
   archived_at: z.string().datetime().optional()
 });
 
+export const MessageContextReferenceSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("file"),
+    path: z.string().trim().min(1).max(1024)
+  }).strict(),
+  z.object({
+    kind: z.literal("turn"),
+    turnId: z.string().regex(/^\d{4}$/)
+  }).strict(),
+  z.object({
+    kind: z.literal("worker"),
+    workerId: z.string().trim().min(1).max(256)
+  }).strict(),
+  z.object({
+    kind: z.literal("diff"),
+    sourceId: z.string().trim().min(1).max(320)
+  }).strict(),
+  z.object({
+    kind: z.literal("architecture"),
+    scope: z.enum(["system", "execution"]),
+    nodeId: z.string().trim().min(1).max(512),
+    label: z.string().trim().min(1).max(256),
+    description: z.string().trim().max(4096).optional(),
+    sourcePath: z.string().trim().min(1).max(1024).optional(),
+    relationships: z.array(
+      z.string().trim().min(1).max(1024)
+    ).max(50).optional(),
+    memoryRevision: z.number().int().min(1).max(999_999).optional(),
+    memoryState: z.enum([
+      "current",
+      "workspace-changed",
+      "source-invalid",
+      "source-missing",
+      "historical"
+    ]).optional(),
+    memoryCapturedAt: z.string().datetime().optional()
+  }).strict()
+]);
+
+export const MessageContextReferencesSchema = z.array(MessageContextReferenceSchema).max(12);
+
+export const TurnSelectedContextSchema = z.object({
+  version: z.literal(1),
+  path: z.string().min(1),
+  references: MessageContextReferencesSchema
+}).strict();
+
 export const ChatRecordSchema = z.object({
   time: z.string().datetime(),
   from: z.enum(["user", "system"]),
   text: z.string(),
   task_id: TaskIdSchema.optional(),
-  conversation_id: ConversationIdSchema.optional()
+  conversation_id: ConversationIdSchema.optional(),
+  round_id: z.string().min(1).max(192).optional(),
+  context_references: MessageContextReferencesSchema.optional()
 });
 
 export const EventRecordSchema = z.object({
@@ -284,5 +333,7 @@ export type RetiredNativeSession = z.infer<typeof RetiredNativeSessionSchema>;
 export type NativeSessionSource = z.infer<typeof NativeSessionSourceSchema>;
 export type MainConversationState = z.infer<typeof MainConversationStateSchema>;
 export type MainConversationArchive = z.infer<typeof MainConversationArchiveSchema>;
+export type MessageContextReference = z.infer<typeof MessageContextReferenceSchema>;
+export type TurnSelectedContext = z.infer<typeof TurnSelectedContextSchema>;
 export type EventRecord = z.infer<typeof EventRecordSchema>;
 export type ChatRecord = z.infer<typeof ChatRecordSchema>;

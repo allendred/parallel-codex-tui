@@ -77,7 +77,7 @@ const CONTRACT_ARTIFACTS = {
   "acceptance.md": { prefix: "A", label: "acceptance criterion" }
 } as const;
 
-const PLACEHOLDER_PATTERN = /^(?:todo|tbd|pending|placeholder|to be determined|coming soon|n\/?a|none|待定|稍后(?:补充|处理)?|后续(?:补充|再说)?|暂无|未定|占位(?:内容)?)(?:\s*[:：-].*)?$/iu;
+const PLACEHOLDER_PATTERN = /^(?:todo|tbd|pending|placeholder|to be determined|coming soon|n\/?a|none|待定|稍后(?:补充|处理)?|后续(?:补充|再说)?|暂无|未定|占位(?:内容)?)(?:(?:\s*[:：]\s*|\s+-\s*).*)?$/iu;
 const ARTIFACT_NAME_PATTERN = /^(?:requirements|plan|acceptance|actor-brief|critic-brief)\.md$/iu;
 
 export function validateJudgeArtifacts(

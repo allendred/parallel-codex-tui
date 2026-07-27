@@ -13,6 +13,12 @@ describe("CLI help and version", () => {
 
     expect(stderr).toBe("");
     expect(stdout).toContain("Usage: parallel-codex-tui [options]");
+    expect(stdout).toContain("Quick start:");
+    expect(stdout).toContain("First launch creates the local config");
+    expect(stdout).toContain("Common options:");
+    expect(stdout).toContain("Setup and support:");
+    expect(stdout).toContain("Automation and recovery:");
+    expect(stdout).toContain("Advanced:");
     expect(stdout).toContain("--workspace <path>");
     expect(stdout).toContain("--app-root <path>");
     expect(stdout).toContain("--task <id>");
@@ -56,7 +62,7 @@ describe("CLI help and version", () => {
     );
 
     expect(stderr).toBe("");
-    expect(stdout.trim()).toBe("parallel-codex-tui 0.4.6");
+    expect(stdout.trim()).toBe("parallel-codex-tui 0.4.7");
   });
 
   it("prints the built-in theme catalog and exits without starting the TUI", async () => {

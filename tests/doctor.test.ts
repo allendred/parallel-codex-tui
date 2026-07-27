@@ -4,10 +4,70 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { defaultConfig } from "../src/core/config.js";
 import {
+  diagnoseCodexAuthentication,
   diagnoseProxyEnvironment,
   isSupportedNodeVersion,
   runRuntimePreflight
 } from "../src/doctor.js";
+
+describe("diagnoseCodexAuthentication", () => {
+  it("reports a locally signed-out Codex without making a model request", async () => {
+    const config = defaultConfig("/tmp/project");
+    const runner = vi.fn(async () => ({
+      exitCode: 1,
+      stdout: "",
+      stderr: "Not logged in",
+      timedOut: false
+    }));
+
+    const result = await diagnoseCodexAuthentication(config, {}, {
+      includeRouter: true,
+      availableCommands: new Set(["codex"]),
+      runner
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      lines: ["codex authentication: missing"]
+    });
+    expect(runner).toHaveBeenCalledWith("codex", ["login", "status"], {}, 5000);
+  });
+
+  it("accepts authenticated and explicitly credentialed Codex setups", async () => {
+    const config = defaultConfig("/tmp/project");
+    const signedIn = await diagnoseCodexAuthentication(config, {}, {
+      includeRouter: true,
+      availableCommands: new Set(["codex"]),
+      runner: async () => ({
+        exitCode: 0,
+        stdout: "Logged in using ChatGPT",
+        stderr: "",
+        timedOut: false
+      })
+    });
+    expect(signedIn).toEqual({
+      ok: true,
+      lines: ["codex authentication: ok (ChatGPT)"]
+    });
+
+    config.router.codex.env.OPENAI_API_KEY = "{env:OPENAI_API_KEY}";
+    const runner = vi.fn();
+    const configured = await diagnoseCodexAuthentication(
+      config,
+      { OPENAI_API_KEY: "secret" },
+      {
+        includeRouter: true,
+        availableCommands: new Set(["codex"]),
+        runner
+      }
+    );
+    expect(configured).toEqual({
+      ok: true,
+      lines: ["codex authentication: ok (configured credentials)"]
+    });
+    expect(runner).not.toHaveBeenCalled();
+  });
+});
 
 describe("isSupportedNodeVersion", () => {
   it("accepts Node.js versions where node:sqlite is a release candidate", () => {

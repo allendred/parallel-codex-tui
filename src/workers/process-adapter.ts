@@ -46,6 +46,18 @@ interface ProcessAttemptResult {
 const WORKER_DIAGNOSTIC_TAIL_CHARS = 64 * 1024;
 const RESUME_DETECTION_OVERLAP_CHARS = 512;
 const RESUME_REASON_CHARS = 2048;
+const UNRECOVERABLE_NATIVE_RESUME_PHRASES = [
+  "context window",
+  "ran out of room",
+  "clear earlier history",
+  "start a new thread",
+  "no conversation found with session id",
+  "conversation not found",
+  "session not found",
+  "thread not found",
+  "unknown session",
+  "could not find session"
+] as const;
 
 export class ProcessWorkerAdapter implements WorkerAdapter {
   readonly name: EngineName;
@@ -930,26 +942,11 @@ function shouldFallbackToNewNativeSession(
 }
 
 function isUnrecoverableNativeResumeOutput(output: string): boolean {
-  const normalized = output.toLowerCase();
-  return (
-    normalized.includes("context window") ||
-    normalized.includes("ran out of room") ||
-    normalized.includes("clear earlier history") ||
-    normalized.includes("start a new thread")
-  );
+  return unrecoverableNativeResumeMatchIndex(output) >= 0;
 }
 
 function findUnrecoverableNativeResumeReason(output: string): string | undefined {
-  const normalized = output.toLowerCase();
-  const matchIndex = [
-    "context window",
-    "ran out of room",
-    "clear earlier history",
-    "start a new thread"
-  ].reduce((earliest, phrase) => {
-    const index = normalized.indexOf(phrase);
-    return index < 0 || (earliest >= 0 && earliest <= index) ? earliest : index;
-  }, -1);
+  const matchIndex = unrecoverableNativeResumeMatchIndex(output);
   if (matchIndex < 0) {
     return undefined;
   }
@@ -959,7 +956,15 @@ function findUnrecoverableNativeResumeReason(output: string): string | undefined
   const lineEnd = nextLine < 0 ? output.length : nextLine;
   const contextStart = Math.max(lineStart, matchIndex - 256);
   const contextEnd = Math.min(lineEnd, contextStart + RESUME_REASON_CHARS);
-  return output.slice(contextStart, contextEnd).trim() || "Native session context is exhausted";
+  return output.slice(contextStart, contextEnd).trim() || "Native session is unavailable";
+}
+
+function unrecoverableNativeResumeMatchIndex(output: string): number {
+  const normalized = output.toLowerCase();
+  return UNRECOVERABLE_NATIVE_RESUME_PHRASES.reduce((earliest, phrase) => {
+    const index = normalized.indexOf(phrase);
+    return index < 0 || (earliest >= 0 && earliest <= index) ? earliest : index;
+  }, -1);
 }
 
 function appendBoundedTextTail(current: string, chunk: string, limit: number): string {

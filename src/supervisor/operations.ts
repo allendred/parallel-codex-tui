@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { RoleExecutionSelection } from "../core/role-configuration.js";
+import type { MessageContextReference } from "../domain/schemas.js";
 import { TaskIdSchema } from "../domain/schemas.js";
 import type {
   SupervisorRunKind,
@@ -45,6 +46,7 @@ export interface SupervisorRunView {
   status: SupervisorRunStatus;
   control: SupervisorRunControlState;
   task_id: string | null;
+  chat_round_id?: string;
   created_at: string;
   updated_at: string;
   finished_at: string | null;
@@ -97,6 +99,10 @@ export interface SupervisorSubmissionInput {
   taskId?: string | null;
   roleSelection?: RoleExecutionSelection;
   idempotencyKey?: string | null;
+  chatRoundId?: string;
+  chatConversationId?: string | null;
+  contextReferences?: MessageContextReference[];
+  contextSnapshotPath?: string;
 }
 
 export interface SupervisorSubmissionOptions {
@@ -501,6 +507,7 @@ export async function inspectSupervisorRunRecord(
     status: record.state.status,
     control: controlState(record, processActive, controllerActive, now),
     task_id: record.state.task_id ?? null,
+    ...(record.state.chat_round_id ? { chat_round_id: record.state.chat_round_id } : {}),
     created_at: record.state.created_at,
     updated_at: record.state.updated_at,
     finished_at: record.state.finished_at ?? null,
@@ -553,6 +560,16 @@ function submissionRequest(
     workspace_root: input.workspaceRoot,
     data_dir: input.dataDir,
     created_at: createdAt,
+    ...(input.chatRoundId ? { chat_round_id: input.chatRoundId } : {}),
+    ...(input.chatConversationId !== undefined
+      ? { chat_conversation_id: input.chatConversationId }
+      : {}),
+    ...(input.contextReferences?.length
+      ? { context_references: input.contextReferences }
+      : {}),
+    ...(input.contextSnapshotPath
+      ? { context_snapshot_path: input.contextSnapshotPath }
+      : {}),
     request,
     cwd: input.cwd,
     ...(input.roleSelection ? { role_selection: input.roleSelection } : {})
