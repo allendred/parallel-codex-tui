@@ -43,6 +43,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Install desktop test dependencies
+        run: npm --prefix apps/desktop ci --ignore-scripts
+
       - name: Typecheck
         run: npm run typecheck
 
