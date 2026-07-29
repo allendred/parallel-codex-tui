@@ -98,6 +98,7 @@ describe("package metadata", () => {
     expect(pkg.files).toEqual([
       "dist/",
       "README.md",
+      "CHANGELOG.md",
       "LICENSE",
       ".parallel-codex/config.example.toml"
     ]);
@@ -218,7 +219,7 @@ describe("package metadata", () => {
     expect(readme).toContain("First launch creates the local config automatically");
     expect(readme).toContain("## Requirements");
     expect(readme).toContain("## Current Release");
-    expect(readme).toContain("v0.4.8` is available from [npm]");
+    expect(readme).toContain("v0.4.9` is available from [npm]");
     expect(readme).toContain("`Ctrl+T`, then `C`, opens every persisted Main conversation");
     expect(readme).toContain("`.parallel-codex/sessions/main/conversations/<conversation>/`");
     expect(readme).toContain("restores those exact Main bindings");
@@ -591,8 +592,8 @@ describe("package metadata", () => {
     expect(readme).toContain('git tag "v$VERSION"');
     expect(readme).toContain('git push origin "v$VERSION"');
     expect(readme).toContain("The release tag must match `package.json`");
-    expect(readme).toContain("VERSION=0.4.8");
-    expect(readme).toContain("package version `0.4.8` requires tag `v0.4.8`");
+    expect(readme).toContain("VERSION=0.4.9");
+    expect(readme).toContain("package version `0.4.9` requires tag `v0.4.9`");
     expect(readme).toContain("Published tags such as `v0.2.10` are immutable");
   });
 
@@ -676,6 +677,15 @@ describe("package metadata", () => {
     expect(workflow).toContain('gh release view "$RELEASE_VERSION"');
     expect(workflow).toContain('gh release upload "$RELEASE_VERSION" "$PACKAGE_TARBALL" --clobber');
     expect(workflow).toContain('gh release create "$RELEASE_VERSION" "$PACKAGE_TARBALL" --verify-tag --title "$RELEASE_VERSION"');
+    expect(workflow).toContain("shopt -s nullglob");
+    expect(workflow).toContain("apps/desktop/release/*.dmg");
+    expect(workflow).toContain("apps/desktop/release/*.dmg.blockmap");
+    expect(workflow).toContain("apps/desktop/release/*.zip");
+    expect(workflow).toContain("apps/desktop/release/*.zip.blockmap");
+    expect(workflow).toContain("apps/desktop/release/*.AppImage");
+    expect(workflow).toContain("apps/desktop/release/*.tar.gz");
+    expect(workflow).not.toContain("for ARTIFACT in apps/desktop/release/*; do");
+    expect(workflow).not.toContain("apps/desktop/release/*.yml");
     expect(workflow).not.toContain("softprops/action-gh-release");
   });
 });

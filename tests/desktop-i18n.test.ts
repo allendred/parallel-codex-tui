@@ -62,6 +62,10 @@ describe("desktop i18n", () => {
     expect(createTranslator("en-US")("工程已变化")).toBe("Project changed");
     expect(createTranslator("en-US")("正在查看架构记忆 v{revision}", { revision: 2 }))
       .toBe("Viewing architecture memory v2");
+    expect(createTranslator("en-US")("1 个工程文件变化待审阅"))
+      .toBe("1 project file change needs review");
+    expect(createTranslator("en-US")("{count} 个工程文件变化待审阅", { count: 3 }))
+      .toBe("3 project file changes need review");
     expect(createTranslator("en-US")("这是已保存的历史快照，使用前请与当前工程核对。"))
       .toBe("This is a saved historical snapshot. Verify it against the current project before use.");
     expect(createTranslator("en-US")("历史版本")).toBe("Historical");

@@ -51,6 +51,7 @@ import {
   architectureDifference,
   architectureImpactDiffSourceIds,
   architectureNodeImpact,
+  architectureReviewAttention,
   architectureScopeLabel,
   architectureReferenceForNode,
   executionArchitectureTask,
@@ -60,7 +61,8 @@ import {
   type ArchitectureDifference,
   type ArchitectureImpactNode,
   type ArchitectureNodeImpact,
-  type ArchitectureNodeChangeField
+  type ArchitectureNodeChangeField,
+  type ArchitectureReviewAttention
 } from "./architecture-view-model.js";
 import {
   projectArchitectureCoverageDraftRequest,
@@ -100,6 +102,7 @@ export function ArchitectureView({
   onDraftRequest,
   onAnalyzeProject,
   generationDisabled,
+  onAttentionChange,
   onError
 }: {
   workspace: string;
@@ -113,6 +116,7 @@ export function ArchitectureView({
   onDraftRequest: (text: string) => void;
   onAnalyzeProject: (mode: ProjectArchitectureRequestMode) => Promise<void>;
   generationDisabled: boolean;
+  onAttentionChange: (attention: ArchitectureReviewAttention | null) => void;
   onError: (message: string) => void;
 }) {
   const { locale, t } = useI18n();
@@ -145,6 +149,16 @@ export function ArchitectureView({
   const lastPresentedCandidate = useRef<string | null>(null);
   const diagramApi = useRef<DiagramApi | null>(null);
   const executionTask = useMemo(() => executionArchitectureTask(task), [task]);
+
+  useEffect(() => {
+    if (
+      scope !== "system"
+      || (!snapshot && !architectureUpdate.candidate)
+    ) {
+      return;
+    }
+    onAttentionChange(architectureReviewAttention(snapshot, architectureUpdate));
+  }, [architectureUpdate, onAttentionChange, scope, snapshot]);
 
   const load = useCallback(async (
     refresh = false,

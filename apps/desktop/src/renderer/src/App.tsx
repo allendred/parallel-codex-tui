@@ -73,8 +73,11 @@ import { diffSourceOptionLabel } from "./diff-source-presentation";
 import { ArchitectureView } from "./ArchitectureView";
 import { projectArchitectureDraftRequest } from "./architecture-draft";
 import {
+  architectureReviewAttention,
   architectureRevisionProvenance,
-  architectureRunCompletionSignal
+  architectureRunCompletionSignal,
+  shouldFinalizeArchitectureCandidate,
+  type ArchitectureReviewAttention
 } from "./architecture-view-model";
 import { ControlCenterDialog } from "./ControlCenterDialog";
 import { NativeTerminalView } from "./NativeTerminal";
@@ -210,6 +213,15 @@ export function App() {
     taskId: string | null;
     references: MessageContextReference[];
   }>({ workspace: null, taskId: null, references: [] });
+  const [architectureAttentionRecord, setArchitectureAttentionRecord] = useState<{
+    workspace: string | null;
+    attention: ArchitectureReviewAttention | null;
+  }>({ workspace: null, attention: null });
+  const architectureProbeRequestRef = useRef(0);
+  const architectureRunSignalRef = useRef<{
+    workspace: string;
+    signal: string;
+  } | null>(null);
 
   const refreshWorkspaces = useCallback(async () => {
     const choices = await listWorkspaces();
@@ -578,6 +590,7 @@ export function App() {
   const activeTask = snapshot?.tasks.find((item) => item.id === snapshot.activeTaskId) ?? null;
   const recentTask = snapshot?.tasks.find((item) => item.id === recentTaskId && !item.archived_at) ?? null;
   const activeRun = newestActiveRun(snapshot?.runs ?? []);
+  const architectureCompletionSignal = architectureRunCompletionSignal(snapshot?.runs ?? []);
   const selectedWorker = task?.details.workers.find((worker) => worker.id === selectedWorkerId) ?? null;
   const storedWorkbench = workbenchRecord.workspace === workspace
     ? workbenchRecord.layout
@@ -589,6 +602,88 @@ export function App() {
     && contextDraftRecord.taskId === (snapshot?.activeTaskId ?? null)
     ? contextDraftRecord.references
     : [];
+  const architectureAttention = architectureAttentionRecord.workspace === workspace
+    ? architectureAttentionRecord.attention
+    : null;
+
+  const updateArchitectureAttention = useCallback((
+    next: ArchitectureReviewAttention | null
+  ) => {
+    if (!workspace) return;
+    setArchitectureAttentionRecord((current) => (
+      current.workspace === workspace
+      && sameArchitectureAttention(current.attention, next)
+        ? current
+        : { workspace, attention: next }
+    ));
+  }, [workspace]);
+
+  useEffect(() => {
+    if (!workspace || !snapshot) return;
+    const currentWorkspace = workspace;
+    const currentSnapshot = snapshot;
+    const previousRunCompletionSignal =
+      architectureRunSignalRef.current?.workspace === currentWorkspace
+        ? architectureRunSignalRef.current.signal
+        : null;
+    architectureRunSignalRef.current = {
+      workspace: currentWorkspace,
+      signal: architectureCompletionSignal
+    };
+    const request = architectureProbeRequestRef.current + 1;
+    architectureProbeRequestRef.current = request;
+    const provenance = architectureRevisionProvenance(currentSnapshot.runs, task);
+    const hasActiveRun = Boolean(newestActiveRun(currentSnapshot.runs));
+    let active = true;
+
+    void (async () => {
+      let [nextSnapshot, nextUpdate] = await Promise.all([
+        window.parallelCodex.loadSystemArchitecture(
+          currentWorkspace,
+          false,
+          provenance ?? undefined
+        ),
+        window.parallelCodex.loadSystemArchitectureUpdate(currentWorkspace)
+      ]);
+      if (!active || architectureProbeRequestRef.current !== request) return;
+
+      if (shouldFinalizeArchitectureCandidate({
+        previousRunCompletionSignal,
+        runCompletionSignal: architectureCompletionSignal,
+        candidateState: nextUpdate.candidate?.state ?? null,
+        hasActiveRun
+      })) {
+        nextUpdate = await window.parallelCodex.finalizeSystemArchitectureUpdate(
+          currentWorkspace,
+          provenance ?? undefined
+        );
+        nextSnapshot = await window.parallelCodex.loadSystemArchitecture(
+          currentWorkspace,
+          false
+        );
+      }
+      if (!active || architectureProbeRequestRef.current !== request) return;
+
+      const nextAttention = architectureReviewAttention(nextSnapshot, nextUpdate);
+      updateArchitectureAttention(nextAttention);
+      if (
+        previousRunCompletionSignal !== null
+        && previousRunCompletionSignal !== architectureCompletionSignal
+        && nextAttention
+        && nextAttention.kind !== "candidate-generating"
+      ) {
+        const message = t("任务结束，工程架构需要审阅。");
+        setNotice(message);
+        window.setTimeout(() => {
+          setNotice((current) => current === message ? null : current);
+        }, 2400);
+      }
+    })().catch(() => undefined);
+
+    return () => {
+      active = false;
+    };
+  }, [architectureCompletionSignal, t, updateArchitectureAttention, workspace]);
 
   if (loading && !snapshot && workspaces.length === 0) {
     return <Splash label={t("正在启动本地工作区")} />;
@@ -639,6 +734,7 @@ export function App() {
             onChange={changePrimaryView}
             task={task}
             selectedWorker={selectedWorker}
+            architectureAttention={architectureAttention}
             recentTask={recentTask}
             onResumeTask={(taskId) => void chooseTask(taskId)}
             inspectorOpen={workbench.inspectorOpen}
@@ -680,6 +776,7 @@ export function App() {
                 onReference={referenceInChat}
                 onAskReference={askWithContext}
                 onOpenView={changePrimaryView}
+                onArchitectureAttentionChange={updateArchitectureAttention}
               />
             )}
             inspector={(
@@ -717,6 +814,7 @@ export function App() {
                   onReference={referenceInChat}
                   onAskReference={askWithContext}
                   onOpenView={changePrimaryView}
+                  onArchitectureAttentionChange={updateArchitectureAttention}
                 />
               </InspectorPane>
             )}
@@ -908,6 +1006,37 @@ function localizedViews(t: Translator): Array<{
     { id: "workers", label: t("执行"), icon: UsersRound },
     { id: "activity", label: t("记录"), icon: Activity }
   ];
+}
+
+function architectureAttentionTitle(
+  attention: ArchitectureReviewAttention,
+  t: Translator
+): string {
+  switch (attention.kind) {
+    case "drift":
+      return attention.count === 1
+        ? t("1 个工程文件变化待审阅")
+        : t("{count} 个工程文件变化待审阅", { count: attention.count });
+    case "candidate-generating":
+      return t("架构更新正在整理");
+    case "candidate-ready":
+      return t("架构更新待确认");
+    case "candidate-invalid":
+      return t("架构更新需要处理");
+  }
+}
+
+function sameArchitectureAttention(
+  left: ArchitectureReviewAttention | null,
+  right: ArchitectureReviewAttention | null
+): boolean {
+  return left === right
+    || Boolean(
+      left
+      && right
+      && left.kind === right.kind
+      && left.count === right.count
+    );
 }
 
 function RoleConfigurationDialog({
@@ -1144,6 +1273,7 @@ function ViewTabs({
   onChange,
   task,
   selectedWorker,
+  architectureAttention,
   recentTask,
   onResumeTask,
   inspectorOpen,
@@ -1153,6 +1283,7 @@ function ViewTabs({
   onChange: (view: View) => void;
   task: TaskSnapshot | null;
   selectedWorker: WorkerDetail | null;
+  architectureAttention: ArchitectureReviewAttention | null;
   recentTask: TaskSummary | null;
   onResumeTask: (taskId: string) => void;
   inspectorOpen: boolean;
@@ -1175,9 +1306,15 @@ function ViewTabs({
         const disabled = item.id !== "chat" && item.id !== "architecture" && !task;
         const count = item.id === "workers"
           ? selectedTurnSummary.activeWorkers || undefined
-          : item.id === "activity" ? task?.collaboration.events.length : undefined;
+          : item.id === "activity"
+            ? task?.collaboration.events.length
+            : item.id === "architecture" && architectureAttention
+              ? architectureAttention.count > 99 ? "99+" : architectureAttention.count
+              : undefined;
         const title = disabled
           ? t("选择任务后才能打开此视图")
+          : item.id === "architecture" && architectureAttention
+            ? `${item.label} · ${architectureAttentionTitle(architectureAttention, t)}`
           : item.id === "workers" && task
             ? t("{label} · {turn}有 {workers} 个 Worker · {runs} 次执行 · 共 {total} 次", {
                 label: item.label,
@@ -1190,14 +1327,25 @@ function ViewTabs({
         return (
           <button
             key={item.id}
-            className={item.id === view ? "active" : ""}
+            className={[
+              item.id === view ? "active" : "",
+              item.id === "architecture" && architectureAttention ? "needs-attention" : ""
+            ].filter(Boolean).join(" ")}
             disabled={disabled}
             title={title}
             onClick={() => onChange(item.id)}
           >
             <Icon size={15} aria-hidden="true" />
             <span>{item.label}</span>
-            {count ? <small>{count}</small> : null}
+            {count ? (
+              <small className={
+                item.id === "architecture" && architectureAttention
+                  ? "view-tab-attention"
+                  : undefined
+              }>
+                {count}
+              </small>
+            ) : null}
           </button>
         );
       })}
@@ -1370,7 +1518,8 @@ function TaskViewContent({
   onRefresh,
   onReference,
   onAskReference,
-  onOpenView
+  onOpenView,
+  onArchitectureAttentionChange
 }: {
   view: View;
   workspace: string;
@@ -1392,6 +1541,9 @@ function TaskViewContent({
   onReference: (reference: MessageContextReference, sourceView?: InspectorView) => void;
   onAskReference: (reference: MessageContextReference) => void;
   onOpenView: (view: View) => void;
+  onArchitectureAttentionChange: (
+    attention: ArchitectureReviewAttention | null
+  ) => void;
 }) {
   const { locale, t } = useI18n();
   const retryCurrentTask = async () => {
@@ -1437,6 +1589,7 @@ function TaskViewContent({
           onOpenView("workers");
         }}
         onDraftRequest={onStarterRequest}
+        onAttentionChange={onArchitectureAttentionChange}
         onAnalyzeProject={async (mode) => {
           await submitMessage(
             workspace,

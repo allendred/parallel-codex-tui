@@ -238,14 +238,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_VERSION: ${{ needs.publish.outputs.release_version }}
         run: |
-          FOUND=false
-          for ARTIFACT in apps/desktop/release/*; do
-            if [ -f "$ARTIFACT" ]; then
-              gh release upload "$RELEASE_VERSION" "$ARTIFACT" --clobber
-              FOUND=true
-            fi
-          done
-          if [ "$FOUND" != "true" ]; then
+          shopt -s nullglob
+          ARTIFACTS=(
+            apps/desktop/release/*.dmg
+            apps/desktop/release/*.dmg.blockmap
+            apps/desktop/release/*.zip
+            apps/desktop/release/*.zip.blockmap
+            apps/desktop/release/*.AppImage
+            apps/desktop/release/*.tar.gz
+          )
+          if [ "${#ARTIFACTS[@]}" -eq 0 ]; then
             echo "No desktop artifacts were produced." >&2
             exit 1
           fi
+          for ARTIFACT in "${ARTIFACTS[@]}"; do
+            gh release upload "$RELEASE_VERSION" "$ARTIFACT" --clobber
+          done
