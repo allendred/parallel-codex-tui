@@ -72,6 +72,10 @@ import { DiffViewer } from "./DiffViewer";
 import { diffSourceOptionLabel } from "./diff-source-presentation";
 import { ArchitectureView } from "./ArchitectureView";
 import { projectArchitectureDraftRequest } from "./architecture-draft";
+import {
+  architectureRevisionProvenance,
+  architectureRunCompletionSignal
+} from "./architecture-view-model";
 import { ControlCenterDialog } from "./ControlCenterDialog";
 import { NativeTerminalView } from "./NativeTerminal";
 import { SessionManagerDialog } from "./SessionManagerDialog";
@@ -1389,7 +1393,7 @@ function TaskViewContent({
   onAskReference: (reference: MessageContextReference) => void;
   onOpenView: (view: View) => void;
 }) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const retryCurrentTask = async () => {
     if (!task) return;
     try {
@@ -1423,6 +1427,8 @@ function TaskViewContent({
       <ArchitectureView
         workspace={workspace}
         task={task}
+        runCompletionSignal={architectureRunCompletionSignal(snapshot.runs)}
+        revisionProvenance={architectureRevisionProvenance(snapshot.runs, task)}
         onReference={onReference}
         onAsk={onAskReference}
         onOpenPlan={() => onOpenView("plan")}
@@ -1430,8 +1436,13 @@ function TaskViewContent({
           onSelectWorker(workerId);
           onOpenView("workers");
         }}
-        onAnalyzeProject={async () => {
-          await submitMessage(workspace, projectArchitectureDraftRequest(), null);
+        onDraftRequest={onStarterRequest}
+        onAnalyzeProject={async (mode) => {
+          await submitMessage(
+            workspace,
+            projectArchitectureDraftRequest(locale, mode),
+            null
+          );
           onRefresh();
         }}
         generationDisabled={Boolean(activeRun)}

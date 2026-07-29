@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  architectureWorkspaceDrift,
   loadArchitectureMemory,
   loadArchitectureMemoryHistory,
   loadArchitectureMemoryRevision,
@@ -91,6 +92,137 @@ describe("desktop architecture memory", () => {
     const withoutDeletedRevision = await loadArchitectureMemoryHistory(workspace);
     expect(withoutDeletedRevision.revisions.map((revision) => revision.revision)).toEqual([2]);
     expect(await loadArchitectureMemoryRevision(workspace, 1)).toBeNull();
+  });
+
+  it("persists run attribution and upgrades legacy records without provenance", async () => {
+    const workspace = await mkdtemp(join(tmpdir(), "pct-architecture-memory-origin-"));
+    const snapshot = readySnapshot(join(workspace, "architecture", "system.c4"));
+    await rememberArchitecture(
+      workspace,
+      snapshot,
+      "source-1",
+      "workspace-1",
+      {
+        origin: "run",
+        runId: "run-1",
+        runStatus: "completed",
+        taskId: "task-1",
+        turnId: "0001",
+        workerIds: ["actor-1", "critic-1"]
+      }
+    );
+
+    const attributed = await loadArchitectureMemory(workspace);
+    expect(attributed?.record.provenance).toEqual({
+      origin: "run",
+      runId: "run-1",
+      runStatus: "completed",
+      taskId: "task-1",
+      turnId: "0001",
+      workerIds: ["actor-1", "critic-1"]
+    });
+    expect(await readFile(
+      join(workspace, ".parallel-codex", "architecture", "memory.md"),
+      "utf8"
+    )).toContain("Run: run-1");
+
+    const indexPath = join(
+      workspace,
+      ".parallel-codex",
+      "architecture",
+      "history-index.json"
+    );
+    const legacyIndex = JSON.parse(await readFile(indexPath, "utf8"));
+    delete legacyIndex.revisions[0].provenance;
+    await writeFile(indexPath, `${JSON.stringify(legacyIndex)}\n`, "utf8");
+
+    expect((await loadArchitectureMemoryHistory(workspace)).revisions[0]?.provenance)
+      .toMatchObject({ origin: "run", runId: "run-1" });
+    expect(JSON.parse(await readFile(indexPath, "utf8")).revisions[0].provenance)
+      .toMatchObject({ origin: "run", runId: "run-1" });
+
+    const latestPath = join(
+      workspace,
+      ".parallel-codex",
+      "architecture",
+      "memory.json"
+    );
+    const legacy = JSON.parse(await readFile(latestPath, "utf8"));
+    delete legacy.provenance;
+    await writeFile(latestPath, `${JSON.stringify(legacy)}\n`, "utf8");
+
+    expect((await loadArchitectureMemory(workspace))?.record.provenance).toEqual({
+      origin: "workspace",
+      workerIds: []
+    });
+  });
+
+  it("summarizes bounded workspace drift while keeping legacy memory compatible", async () => {
+    expect(architectureWorkspaceDrift(undefined, [])).toBeNull();
+    expect(architectureWorkspaceDrift([
+      { path: "src/app.ts", size: 10, mtimeMs: 100 },
+      { path: "src/removed.ts", size: 4, mtimeMs: 100 }
+    ], [
+      { path: "src/app.ts", size: 12, mtimeMs: 200 },
+      { path: "src/added.ts", size: 3, mtimeMs: 100 }
+    ])).toEqual({
+      total: 3,
+      addedCount: 1,
+      removedCount: 1,
+      changedCount: 1,
+      added: ["src/added.ts"],
+      removed: ["src/removed.ts"],
+      changed: ["src/app.ts"],
+      truncated: false
+    });
+
+    const many = architectureWorkspaceDrift([], Array.from(
+      { length: 45 },
+      (_, index) => ({
+        path: `src/file-${String(index).padStart(2, "0")}.ts`,
+        size: index,
+        mtimeMs: 100
+      })
+    ));
+    expect(many).toMatchObject({
+      total: 45,
+      addedCount: 45,
+      truncated: true
+    });
+    expect(many?.added).toHaveLength(40);
+  });
+
+  it("keeps the current drift manifest out of immutable history copies", async () => {
+    const workspace = await mkdtemp(join(tmpdir(), "pct-architecture-memory-manifest-"));
+    const snapshot = readySnapshot(join(workspace, "architecture", "system.c4"));
+    await rememberArchitecture(
+      workspace,
+      snapshot,
+      "source-1",
+      "workspace-1",
+      { origin: "workspace", workerIds: [] },
+      [{ path: "src/app.ts", size: 12, mtimeMs: 100 }]
+    );
+
+    const latest = JSON.parse(await readFile(
+      join(workspace, ".parallel-codex", "architecture", "memory.json"),
+      "utf8"
+    ));
+    const history = JSON.parse(await readFile(
+      join(
+        workspace,
+        ".parallel-codex",
+        "architecture",
+        "history",
+        "revision-000001.json"
+      ),
+      "utf8"
+    ));
+
+    expect(latest.workspaceFiles).toEqual([
+      { path: "src/app.ts", size: 12, mtimeMs: 100 }
+    ]);
+    expect(history).not.toHaveProperty("workspaceFiles");
   });
 });
 

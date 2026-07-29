@@ -2,7 +2,9 @@ import { contextBridge, ipcRenderer } from "electron";
 import type {
   ArchitectureExecutionTask,
   ArchitectureMemoryHistory,
-  ArchitectureModelSnapshot
+  ArchitectureModelSnapshot,
+  ArchitectureRevisionProvenance,
+  ArchitectureUpdateState
 } from "../shared/architecture.js";
 import type { CodexAuthSnapshot } from "../shared/codex-auth.js";
 
@@ -23,6 +25,9 @@ const api = {
     ipcRenderer.invoke("workspace:create", locale)
   ),
   showPath: (path: string): Promise<void> => ipcRenderer.invoke("path:show", path),
+  openWorkspacePath: (workspace: string, sourcePath: string): Promise<void> => (
+    ipcRenderer.invoke("path:open-workspace", workspace, sourcePath)
+  ),
   writeClipboard: (text: string): Promise<void> => ipcRenderer.invoke("clipboard:write", text),
   codexAuthStatus: (): Promise<CodexAuthSnapshot> => (
     ipcRenderer.invoke("codex-auth:status") as Promise<CodexAuthSnapshot>
@@ -36,9 +41,15 @@ const api = {
   openCodexAuthPage: (): Promise<void> => ipcRenderer.invoke("codex-auth:open-page"),
   loadSystemArchitecture: (
     workspace: string,
-    refresh = false
+    refresh = false,
+    provenance?: ArchitectureRevisionProvenance
   ): Promise<ArchitectureModelSnapshot> => (
-    ipcRenderer.invoke("architecture:system", workspace, refresh) as Promise<ArchitectureModelSnapshot>
+    ipcRenderer.invoke(
+      "architecture:system",
+      workspace,
+      refresh,
+      provenance
+    ) as Promise<ArchitectureModelSnapshot>
   ),
   loadSystemArchitectureHistory: (
     workspace: string
@@ -53,6 +64,56 @@ const api = {
       "architecture:revision",
       workspace,
       revision
+    ) as Promise<ArchitectureModelSnapshot>
+  ),
+  loadSystemArchitectureUpdate: (
+    workspace: string
+  ): Promise<ArchitectureUpdateState> => (
+    ipcRenderer.invoke(
+      "architecture:update-state",
+      workspace
+    ) as Promise<ArchitectureUpdateState>
+  ),
+  beginSystemArchitectureUpdate: (
+    workspace: string
+  ): Promise<ArchitectureUpdateState> => (
+    ipcRenderer.invoke(
+      "architecture:update-begin",
+      workspace
+    ) as Promise<ArchitectureUpdateState>
+  ),
+  finalizeSystemArchitectureUpdate: (
+    workspace: string,
+    provenance?: ArchitectureRevisionProvenance
+  ): Promise<ArchitectureUpdateState> => (
+    ipcRenderer.invoke(
+      "architecture:update-finalize",
+      workspace,
+      provenance
+    ) as Promise<ArchitectureUpdateState>
+  ),
+  applySystemArchitectureUpdate: (
+    workspace: string
+  ): Promise<ArchitectureModelSnapshot> => (
+    ipcRenderer.invoke(
+      "architecture:update-apply",
+      workspace
+    ) as Promise<ArchitectureModelSnapshot>
+  ),
+  discardSystemArchitectureUpdate: (
+    workspace: string
+  ): Promise<ArchitectureModelSnapshot> => (
+    ipcRenderer.invoke(
+      "architecture:update-discard",
+      workspace
+    ) as Promise<ArchitectureModelSnapshot>
+  ),
+  rollbackSystemArchitectureUpdate: (
+    workspace: string
+  ): Promise<ArchitectureModelSnapshot> => (
+    ipcRenderer.invoke(
+      "architecture:update-rollback",
+      workspace
     ) as Promise<ArchitectureModelSnapshot>
   ),
   loadExecutionArchitecture: (

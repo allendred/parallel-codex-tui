@@ -1,5 +1,5 @@
 import { closeSync, openSync } from "node:fs";
-import { mkdir, open, readFile, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -7,8 +7,10 @@ import { createInterface } from "node:readline";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, screen, shell } from "electron";
 import {
   normalizeArchitectureRevision,
+  normalizeArchitectureProvenance,
   normalizeArchitectureWorkspace,
-  normalizeExecutionArchitectureTask
+  normalizeExecutionArchitectureTask,
+  resolveArchitectureWorkspaceSource
 } from "./architecture-ipc.js";
 import { ArchitectureService } from "./architecture-service.js";
 import { withBundledCodexOnPath } from "./bundled-codex.js";
@@ -186,6 +188,18 @@ function installIpc(): void {
   ipcMain.handle("path:show", async (_event, path: string) => {
     shell.showItemInFolder(path);
   });
+  ipcMain.handle(
+    "path:open-workspace",
+    async (_event, workspace: unknown, sourcePath: unknown) => {
+      const path = resolveArchitectureWorkspaceSource(workspace, sourcePath);
+      const metadata = await stat(path);
+      if (!metadata.isFile() && !metadata.isDirectory()) {
+        throw new Error("Architecture source is not a file or directory");
+      }
+      const error = await shell.openPath(path);
+      if (error) throw new Error(error);
+    }
+  );
   ipcMain.handle("clipboard:write", async (_event, text: unknown) => {
     if (typeof text !== "string" || Buffer.byteLength(text, "utf8") > 1024 * 1024) {
       throw new Error("Clipboard text must be a string no larger than 1 MiB");
@@ -204,9 +218,19 @@ function installIpc(): void {
   ipcMain.handle("codex-auth:open-page", async () => {
     await shell.openExternal(CODEX_DEVICE_AUTH_URL);
   });
-  ipcMain.handle("architecture:system", async (_event, workspace: unknown, refresh: unknown) => (
-    architectureService.loadSystem(normalizeArchitectureWorkspace(workspace), refresh === true)
-  ));
+  ipcMain.handle(
+    "architecture:system",
+    async (
+      _event,
+      workspace: unknown,
+      refresh: unknown,
+      provenance: unknown
+    ) => architectureService.loadSystem(
+      normalizeArchitectureWorkspace(workspace),
+      refresh === true,
+      normalizeArchitectureProvenance(provenance)
+    )
+  );
   ipcMain.handle("architecture:history", async (_event, workspace: unknown) => (
     architectureService.loadSystemHistory(normalizeArchitectureWorkspace(workspace))
   ));
@@ -219,6 +243,30 @@ function installIpc(): void {
       )
     )
   );
+  ipcMain.handle("architecture:update-state", async (_event, workspace: unknown) => (
+    architectureService.loadSystemUpdate(normalizeArchitectureWorkspace(workspace))
+  ));
+  ipcMain.handle("architecture:update-begin", async (_event, workspace: unknown) => (
+    architectureService.beginSystemUpdate(normalizeArchitectureWorkspace(workspace))
+  ));
+  ipcMain.handle(
+    "architecture:update-finalize",
+    async (_event, workspace: unknown, provenance: unknown) => (
+      architectureService.finalizeSystemUpdate(
+        normalizeArchitectureWorkspace(workspace),
+        normalizeArchitectureProvenance(provenance)
+      )
+    )
+  );
+  ipcMain.handle("architecture:update-apply", async (_event, workspace: unknown) => (
+    architectureService.applySystemUpdate(normalizeArchitectureWorkspace(workspace))
+  ));
+  ipcMain.handle("architecture:update-discard", async (_event, workspace: unknown) => (
+    architectureService.discardSystemUpdate(normalizeArchitectureWorkspace(workspace))
+  ));
+  ipcMain.handle("architecture:update-rollback", async (_event, workspace: unknown) => (
+    architectureService.rollbackSystemUpdate(normalizeArchitectureWorkspace(workspace))
+  ));
   ipcMain.handle("architecture:execution", async (_event, task: unknown) => (
     architectureService.loadExecution(normalizeExecutionArchitectureTask(task))
   ));

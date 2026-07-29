@@ -63,7 +63,10 @@ describe("ArchitectureService", () => {
         element system
       }
       model {
-        app = system 'Parallel Codex' { description 'Desktop supervisor' }
+        app = system 'Parallel Codex' {
+          description 'Desktop supervisor'
+          link ./src/app.ts
+        }
         database = system 'Session store'
         app -> database 'persists sessions'
       }
@@ -87,9 +90,20 @@ describe("ArchitectureService", () => {
       id: "app",
       label: "Parallel Codex",
       kind: "system",
-      description: "Desktop supervisor"
+      description: "Desktop supervisor",
+      sourcePath: "src/app.ts"
     });
     expect(snapshot.nodes.app.relationships).toContain("Parallel Codex persists sessions Session store");
+    expect(snapshot.nodes.app.connections).toContainEqual({
+      nodeId: "database",
+      direction: "outgoing",
+      label: "persists sessions"
+    });
+    expect(snapshot.nodes.database?.connections).toContainEqual({
+      nodeId: "app",
+      direction: "incoming",
+      label: "persists sessions"
+    });
     expect(snapshot.sourceFiles).toEqual([join(workspace, "architecture", "system.c4")]);
     expect(snapshot.memory).toMatchObject({
       revision: 1,
@@ -125,6 +139,46 @@ describe("ArchitectureService", () => {
     expect(restored.memory).toMatchObject({ revision: 1, state: "current" });
   });
 
+  it("stores bilingual relationship summaries as complete language pairs", async () => {
+    const workspace = await createWorkspace(`
+      specification {
+        element system
+      }
+      model {
+        app = system '用户界面 || User interface' {
+          description '处理请求 || Handles requests'
+        }
+        database = system '会话库 || Session store'
+        app -> database '读取 || Reads'
+      }
+      views {
+        view index {
+          title '工程全貌 || Project landscape'
+          include *
+        }
+      }
+    `);
+
+    const snapshot = await new ArchitectureService().loadSystem(workspace);
+
+    expect(snapshot.views).toContainEqual({
+      id: "index",
+      title: "工程全貌 || Project landscape"
+    });
+    expect(snapshot.nodes.app).toMatchObject({
+      label: "用户界面 || User interface",
+      description: "处理请求 || Handles requests"
+    });
+    expect(snapshot.nodes.app.relationships).toContain(
+      "用户界面 读取 会话库 || User interface Reads Session store"
+    );
+    expect(snapshot.nodes.app.connections).toContainEqual({
+      nodeId: "database",
+      direction: "outgoing",
+      label: "读取 || Reads"
+    });
+  });
+
   it("marks changed projects stale until an explicit refresh confirms the memory", async () => {
     const workspace = await createWorkspace(validSystemSource("Stable boundary"));
     const service = new ArchitectureService();
@@ -138,7 +192,17 @@ describe("ArchitectureService", () => {
     expect(stale.memory).toMatchObject({
       revision: 1,
       historyCount: 1,
-      state: "workspace-changed"
+      state: "workspace-changed",
+      drift: {
+        total: 1,
+        addedCount: 1,
+        removedCount: 0,
+        changedCount: 0,
+        added: ["new-module.ts"],
+        removed: [],
+        changed: [],
+        truncated: false
+      }
     });
     expect(stale.diagnostics[0]?.message).toContain("Project files changed");
 
@@ -152,6 +216,26 @@ describe("ArchitectureService", () => {
     expect((await new ArchitectureService().loadSystem(workspace)).stale).toBe(false);
   });
 
+  it("ignores generated, cache, lock, log, and editor files when detecting Project changes", async () => {
+    const workspace = await createWorkspace(validSystemSource("Stable boundary"));
+    await new ArchitectureService().loadSystem(workspace);
+    await mkdir(join(workspace, "dist"), { recursive: true });
+    await mkdir(join(workspace, ".cache"), { recursive: true });
+    await Promise.all([
+      writeFile(join(workspace, "dist", "bundle.js"), "generated\n", "utf8"),
+      writeFile(join(workspace, ".cache", "state.json"), "{}\n", "utf8"),
+      writeFile(join(workspace, "package-lock.json"), "{}\n", "utf8"),
+      writeFile(join(workspace, "debug.log"), "noise\n", "utf8"),
+      writeFile(join(workspace, ".DS_Store"), "noise\n", "utf8"),
+      writeFile(join(workspace, "module.ts~"), "noise\n", "utf8")
+    ]);
+
+    const unchanged = await new ArchitectureService().loadSystem(workspace);
+
+    expect(unchanged.stale).toBe(false);
+    expect(unchanged.memory).toMatchObject({ revision: 1, state: "current" });
+  });
+
   it("creates a new memory revision only when architecture source changes", async () => {
     const workspace = await createWorkspace(validSystemSource("First boundary"));
     const service = new ArchitectureService();
@@ -162,13 +246,26 @@ describe("ArchitectureService", () => {
       "utf8"
     );
 
-    const revised = await service.loadSystem(workspace);
+    const revised = await service.loadSystem(workspace, false, {
+      origin: "run",
+      runId: "run-architecture",
+      runStatus: "completed",
+      taskId: "task-architecture",
+      turnId: "0002",
+      workerIds: ["actor-architecture", "critic-architecture"]
+    });
 
     expect(revised.nodes.app.label).toBe("Second boundary");
     expect(revised.memory).toMatchObject({
       revision: 2,
       historyCount: 2,
-      state: "current"
+      state: "current",
+      provenance: {
+        origin: "run",
+        runId: "run-architecture",
+        taskId: "task-architecture",
+        workerIds: ["actor-architecture", "critic-architecture"]
+      }
     });
     expect(await readFile(
       join(
@@ -187,8 +284,18 @@ describe("ArchitectureService", () => {
       version: 1,
       currentRevision: 2,
       revisions: [
-        { revision: 2, nodeCount: 1, viewCount: 1 },
-        { revision: 1, nodeCount: 1, viewCount: 1 }
+        {
+          revision: 2,
+          nodeCount: 1,
+          viewCount: 1,
+          provenance: { origin: "run", runId: "run-architecture" }
+        },
+        {
+          revision: 1,
+          nodeCount: 1,
+          viewCount: 1,
+          provenance: { origin: "workspace" }
+        }
       ]
     });
     expect(first.memory).toMatchObject({
@@ -200,6 +307,152 @@ describe("ArchitectureService", () => {
     expect(first.nodes.app.label).toBe("First boundary");
     await expect(service.loadSystemRevision(workspace, 404))
       .rejects.toThrow("revision 404 was not found");
+  });
+
+  it("stages a valid architecture candidate until confirmation and supports rollback", async () => {
+    const workspace = await createWorkspace(validSystemSource("Accepted boundary"));
+    const sourcePath = join(workspace, "architecture", "system.c4");
+    const service = new ArchitectureService();
+    await service.loadSystem(workspace);
+
+    const started = await service.beginSystemUpdate(workspace);
+    expect(started).toMatchObject({
+      candidate: {
+        state: "generating",
+        baseRevision: 1,
+        sourceChanges: { total: 0 },
+        snapshot: null
+      },
+      rollback: null
+    });
+
+    await writeFile(sourcePath, validSystemSource("Candidate boundary"), "utf8");
+    const restarted = new ArchitectureService();
+    const protectedSnapshot = await restarted.loadSystem(workspace, true);
+    expect(protectedSnapshot.nodes.app.label).toBe("Accepted boundary");
+    expect(protectedSnapshot.memory).toMatchObject({ revision: 1, state: "current" });
+
+    const finalized = await restarted.finalizeSystemUpdate(workspace, {
+      origin: "run",
+      runId: "run-candidate",
+      runStatus: "completed",
+      taskId: "task-candidate",
+      turnId: "0002",
+      workerIds: ["actor-candidate"]
+    });
+    expect(finalized).toMatchObject({
+      candidate: {
+        state: "ready",
+        baseRevision: 1,
+        sourceChanges: {
+          total: 1,
+          addedCount: 0,
+          removedCount: 0,
+          changedCount: 1,
+          changed: ["architecture/system.c4"]
+        },
+        snapshot: {
+          status: "ready",
+          nodes: { app: { label: "Candidate boundary" } }
+        },
+        provenance: {
+          origin: "run",
+          runId: "run-candidate"
+        }
+      },
+      rollback: null
+    });
+    expect(await readFile(sourcePath, "utf8")).toContain("Accepted boundary");
+
+    const applied = await service.applySystemUpdate(workspace);
+    expect(applied.nodes.app.label).toBe("Candidate boundary");
+    expect(applied.memory).toMatchObject({
+      revision: 2,
+      state: "current",
+      provenance: { origin: "run", runId: "run-candidate" }
+    });
+    expect(await readFile(sourcePath, "utf8")).toContain("Candidate boundary");
+
+    const persistedUpdate = await new ArchitectureService().loadSystemUpdate(workspace);
+    expect(persistedUpdate).toMatchObject({
+      candidate: null,
+      rollback: {
+        fromRevision: 1,
+        toRevision: 2
+      }
+    });
+
+    const rolledBack = await new ArchitectureService().rollbackSystemUpdate(workspace);
+    expect(rolledBack.nodes.app.label).toBe("Accepted boundary");
+    expect(rolledBack.memory).toMatchObject({ revision: 3, state: "current" });
+    expect(await readFile(sourcePath, "utf8")).toContain("Accepted boundary");
+    expect(await service.loadSystemUpdate(workspace)).toEqual({
+      candidate: null,
+      rollback: null
+    });
+  });
+
+  it("restores accepted sources when a candidate is invalid", async () => {
+    const workspace = await createWorkspace(validSystemSource("Accepted model"));
+    const sourcePath = join(workspace, "architecture", "system.c4");
+    const service = new ArchitectureService();
+    await service.loadSystem(workspace);
+    await service.beginSystemUpdate(workspace);
+    await writeFile(sourcePath, "model { broken =", "utf8");
+
+    const finalized = await service.finalizeSystemUpdate(workspace);
+
+    expect(finalized.candidate).toMatchObject({
+      state: "invalid",
+      sourceChanges: { total: 1 },
+      snapshot: { status: "invalid" }
+    });
+    expect(finalized.candidate?.snapshot?.diagnostics.length).toBeGreaterThan(0);
+    expect(await readFile(sourcePath, "utf8")).toContain("Accepted model");
+    await expect(service.applySystemUpdate(workspace)).rejects.toThrow(
+      "No valid architecture candidate"
+    );
+
+    const discarded = await service.discardSystemUpdate(workspace);
+    expect(discarded.nodes.app.label).toBe("Accepted model");
+    expect(await service.loadSystemUpdate(workspace)).toEqual({
+      candidate: null,
+      rollback: null
+    });
+  });
+
+  it("clears an architecture candidate when the Agent produced no source changes", async () => {
+    const workspace = await createWorkspace(validSystemSource("Unchanged model"));
+    const service = new ArchitectureService();
+    await service.loadSystem(workspace);
+    await service.beginSystemUpdate(workspace);
+
+    const finalized = await new ArchitectureService().finalizeSystemUpdate(workspace);
+
+    expect(finalized).toEqual({ candidate: null, rollback: null });
+    const current = await service.loadSystem(workspace);
+    expect(current.nodes.app.label).toBe("Unchanged model");
+    expect(current.memory).toMatchObject({ revision: 1, state: "current" });
+  });
+
+  it("does not overwrite architecture sources changed after candidate review", async () => {
+    const workspace = await createWorkspace(validSystemSource("Accepted model"));
+    const sourcePath = join(workspace, "architecture", "system.c4");
+    const service = new ArchitectureService();
+    await service.loadSystem(workspace);
+    await service.beginSystemUpdate(workspace);
+    await writeFile(sourcePath, validSystemSource("Candidate model"), "utf8");
+    await service.finalizeSystemUpdate(workspace);
+    await writeFile(sourcePath, validSystemSource("External model"), "utf8");
+
+    await expect(service.applySystemUpdate(workspace)).rejects.toThrow(
+      "changed after the candidate was prepared"
+    );
+    expect(await readFile(sourcePath, "utf8")).toContain("External model");
+
+    const discarded = await service.discardSystemUpdate(workspace);
+    expect(discarded.nodes.app.label).toBe("External model");
+    expect(await readFile(sourcePath, "utf8")).toContain("External model");
   });
 
   it("ignores orchestration copies of project models", async () => {

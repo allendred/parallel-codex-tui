@@ -21,11 +21,70 @@ export type ArchitectureMemoryState =
   | "source-missing"
   | "historical";
 
+export interface ArchitectureRevisionProvenance {
+  origin: "workspace" | "run";
+  runId?: string;
+  runStatus?: "completed" | "failed" | "cancelled";
+  taskId?: string;
+  turnId?: string;
+  workerIds: string[];
+}
+
+export interface ArchitectureMemoryDriftSummary {
+  total: number;
+  addedCount: number;
+  removedCount: number;
+  changedCount: number;
+  added: string[];
+  removed: string[];
+  changed: string[];
+  truncated: boolean;
+}
+
+export type ArchitectureCandidateState = "generating" | "ready" | "invalid";
+
+export interface ArchitectureSourceChangeSummary {
+  total: number;
+  addedCount: number;
+  removedCount: number;
+  changedCount: number;
+  added: string[];
+  removed: string[];
+  changed: string[];
+  truncated: boolean;
+}
+
+export interface ArchitectureCandidateSnapshot {
+  version: 1;
+  id: string;
+  createdAt: string;
+  state: ArchitectureCandidateState;
+  baseRevision: number | null;
+  sourceChanges: ArchitectureSourceChangeSummary;
+  snapshot: ArchitectureModelSnapshot | null;
+  provenance?: ArchitectureRevisionProvenance;
+}
+
+export interface ArchitectureRollbackSummary {
+  version: 1;
+  candidateId: string;
+  appliedAt: string;
+  fromRevision: number | null;
+  toRevision: number | null;
+}
+
+export interface ArchitectureUpdateState {
+  candidate: ArchitectureCandidateSnapshot | null;
+  rollback: ArchitectureRollbackSummary | null;
+}
+
 export interface ArchitectureMemorySummary {
   revision: number;
   capturedAt: string;
   historyCount: number;
   state: ArchitectureMemoryState;
+  provenance?: ArchitectureRevisionProvenance;
+  drift?: ArchitectureMemoryDriftSummary;
 }
 
 export interface ArchitectureMemoryRevisionSummary {
@@ -34,6 +93,7 @@ export interface ArchitectureMemoryRevisionSummary {
   sourceCount: number;
   nodeCount: number;
   viewCount: number;
+  provenance?: ArchitectureRevisionProvenance;
 }
 
 export interface ArchitectureMemoryHistory {
@@ -46,6 +106,12 @@ export type ArchitectureNodeNavigation =
   | { kind: "plan"; featureId?: string }
   | { kind: "worker"; workerId: string };
 
+export interface ArchitectureNodeConnection {
+  nodeId: string;
+  direction: "incoming" | "outgoing";
+  label: string;
+}
+
 export interface ArchitectureNodeContext {
   id: string;
   label: string;
@@ -53,6 +119,7 @@ export interface ArchitectureNodeContext {
   description?: string;
   sourcePath?: string;
   relationships: string[];
+  connections?: ArchitectureNodeConnection[];
   navigation?: ArchitectureNodeNavigation;
 }
 

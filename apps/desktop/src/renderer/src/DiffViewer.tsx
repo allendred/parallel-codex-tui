@@ -4,29 +4,11 @@ import { loadTaskDiff } from "./api";
 import { diffEmptyPresentation, diffSourceOptionLabel } from "./diff-source-presentation";
 import type { DiffSource, MessageContextReference, TaskSnapshot, WorkerDetail } from "./types";
 import { useI18n } from "./i18n";
-
-interface DiffRow {
-  kind: "context" | "add" | "remove" | "meta";
-  oldLine: number | null;
-  newLine: number | null;
-  marker: string;
-  text: string;
-}
-
-interface DiffHunk {
-  header: string;
-  rows: DiffRow[];
-}
-
-interface DiffFile {
-  id: string;
-  oldPath: string;
-  newPath: string;
-  metadata: string[];
-  hunks: DiffHunk[];
-  additions: number;
-  deletions: number;
-}
+import {
+  parseUnifiedDiff,
+  unifiedDiffFilePath,
+  type UnifiedDiffFile
+} from "./unified-diff";
 
 export function DiffViewer({
   workspace,
@@ -157,11 +139,11 @@ function DiffFileView({
   file,
   onReference
 }: {
-  file: DiffFile;
+  file: UnifiedDiffFile;
   onReference: (reference: MessageContextReference) => void;
 }) {
   const { t } = useI18n();
-  const path = displayPath(file.newPath !== "/dev/null" ? file.newPath : file.oldPath);
+  const path = unifiedDiffFilePath(file);
   return (
     <section className="diff-file">
       <header className="diff-file-header">
@@ -198,94 +180,4 @@ function DiffFileView({
       ))}
     </section>
   );
-}
-
-export function parseUnifiedDiff(text: string): DiffFile[] {
-  const lines = text.replace(/\r\n/g, "\n").split("\n");
-  const files: DiffFile[] = [];
-  let file: DiffFile | null = null;
-  let hunk: DiffHunk | null = null;
-  let oldLine = 0;
-  let newLine = 0;
-
-  const ensureFile = () => {
-    if (!file) {
-      file = {
-        id: `patch:${files.length}`,
-        oldPath: "patch",
-        newPath: "patch",
-        metadata: [],
-        hunks: [],
-        additions: 0,
-        deletions: 0
-      };
-      files.push(file);
-    }
-    return file;
-  };
-
-  for (const line of lines) {
-    const header = line.match(/^diff --git a\/(.+) b\/(.+)$/);
-    if (header) {
-      file = {
-        id: `${files.length}:${header[2]}`,
-        oldPath: header[1] ?? "",
-        newPath: header[2] ?? "",
-        metadata: [],
-        hunks: [],
-        additions: 0,
-        deletions: 0
-      };
-      files.push(file);
-      hunk = null;
-      continue;
-    }
-
-    const current = ensureFile();
-    if (line.startsWith("--- ")) {
-      current.oldPath = line.slice(4).split("\t", 1)[0] ?? current.oldPath;
-      continue;
-    }
-    if (line.startsWith("+++ ")) {
-      current.newPath = line.slice(4).split("\t", 1)[0] ?? current.newPath;
-      continue;
-    }
-
-    const hunkHeader = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/);
-    if (hunkHeader) {
-      oldLine = Number(hunkHeader[1]);
-      newLine = Number(hunkHeader[2]);
-      hunk = { header: line, rows: [] };
-      current.hunks.push(hunk);
-      continue;
-    }
-
-    if (!hunk) {
-      if (line && !line.startsWith("index ")) current.metadata.push(line);
-      continue;
-    }
-    if (line.startsWith("+")) {
-      hunk.rows.push({ kind: "add", oldLine: null, newLine, marker: "+", text: line.slice(1) });
-      newLine += 1;
-      current.additions += 1;
-    } else if (line.startsWith("-")) {
-      hunk.rows.push({ kind: "remove", oldLine, newLine: null, marker: "-", text: line.slice(1) });
-      oldLine += 1;
-      current.deletions += 1;
-    } else if (line.startsWith(" ")) {
-      hunk.rows.push({ kind: "context", oldLine, newLine, marker: "", text: line.slice(1) });
-      oldLine += 1;
-      newLine += 1;
-    } else if (line.startsWith("\\")) {
-      hunk.rows.push({ kind: "meta", oldLine: null, newLine: null, marker: "", text: line });
-    } else if (line) {
-      hunk.rows.push({ kind: "meta", oldLine: null, newLine: null, marker: "", text: line });
-    }
-  }
-
-  return files.filter((candidate) => candidate.hunks.length > 0 || candidate.metadata.length > 0);
-}
-
-function displayPath(path: string): string {
-  return path.replace(/^[ab]\//, "");
 }

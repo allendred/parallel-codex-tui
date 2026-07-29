@@ -11,10 +11,12 @@ import { randomUUID } from "node:crypto";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type {
   ArchitectureDiagnostic,
+  ArchitectureMemoryDriftSummary,
   ArchitectureMemoryHistory,
   ArchitectureMemoryRevisionSummary,
   ArchitectureMemoryState,
-  ArchitectureModelSnapshot
+  ArchitectureModelSnapshot,
+  ArchitectureRevisionProvenance
 } from "../shared/architecture.js";
 
 const MEMORY_VERSION = 1;
@@ -22,6 +24,14 @@ const MAX_MEMORY_BYTES = 32 * 1024 * 1024;
 const MAX_HISTORY_INDEX_BYTES = 64 * 1024;
 const MAX_HISTORY = 20;
 const MAX_MARKDOWN_BYTES = 128 * 1024;
+const MAX_WORKSPACE_FILES = 25_000;
+const MAX_DRIFT_PATHS_PER_KIND = 40;
+
+export interface ArchitectureWorkspaceFile {
+  path: string;
+  size: number;
+  mtimeMs: number;
+}
 
 interface StoredArchitectureSnapshot extends Omit<
   ArchitectureModelSnapshot,
@@ -36,6 +46,8 @@ export interface ArchitectureMemoryRecord {
   capturedAt: string;
   sourceFingerprint: string;
   workspaceFingerprint: string;
+  workspaceFiles?: ArchitectureWorkspaceFile[];
+  provenance: ArchitectureRevisionProvenance;
   snapshot: StoredArchitectureSnapshot;
 }
 
@@ -113,7 +125,9 @@ export async function rememberArchitecture(
   workspace: string,
   snapshot: ArchitectureModelSnapshot,
   sourceFingerprint: string,
-  workspaceFingerprint: string
+  workspaceFingerprint: string,
+  provenance: ArchitectureRevisionProvenance = workspaceProvenance(),
+  workspaceFiles?: ArchitectureWorkspaceFile[]
 ): Promise<LoadedArchitectureMemory> {
   if (snapshot.scope !== "system" || snapshot.status !== "ready" || !snapshot.model) {
     throw new Error("Only a ready system architecture can be remembered");
@@ -131,7 +145,9 @@ export async function rememberArchitecture(
       snapshot,
       previous.record.revision,
       sourceFingerprint,
-      workspaceFingerprint
+      workspaceFingerprint,
+      previous.record.provenance,
+      workspaceFiles
     );
     const encoded = `${JSON.stringify(refreshed, null, 2)}\n`;
     await atomicWrite(paths.latest, encoded);
@@ -148,15 +164,21 @@ export async function rememberArchitecture(
     snapshot,
     revision,
     sourceFingerprint,
-    workspaceFingerprint
+    workspaceFingerprint,
+    provenance,
+    workspaceFiles
   );
 
   await mkdir(paths.history, { recursive: true });
   const encoded = `${JSON.stringify(record, null, 2)}\n`;
+  const historyRecord = {
+    ...record,
+    workspaceFiles: undefined
+  };
   await atomicWrite(paths.latest, encoded);
   await atomicWrite(
     join(paths.history, `revision-${String(revision).padStart(6, "0")}.json`),
-    encoded
+    `${JSON.stringify(historyRecord, null, 2)}\n`
   );
   await atomicWrite(paths.summary, architectureMemoryMarkdown(record));
   await pruneArchitectureHistory(paths.history);
@@ -173,7 +195,9 @@ function memoryRecord(
   snapshot: ArchitectureModelSnapshot,
   revision: number,
   sourceFingerprint: string,
-  workspaceFingerprint: string
+  workspaceFingerprint: string,
+  provenance: ArchitectureRevisionProvenance,
+  workspaceFiles?: ArchitectureWorkspaceFile[]
 ): ArchitectureMemoryRecord {
   const capturedAt = new Date().toISOString();
   return {
@@ -182,6 +206,10 @@ function memoryRecord(
     capturedAt,
     sourceFingerprint,
     workspaceFingerprint,
+    ...(workspaceFiles !== undefined
+      ? { workspaceFiles: normalizeWorkspaceFiles(workspaceFiles) }
+      : {}),
+    provenance,
     snapshot: {
       ...snapshot,
       generatedAt: capturedAt,
@@ -200,6 +228,7 @@ export function architectureSnapshotFromMemory(
     status?: ArchitectureModelSnapshot["status"];
     diagnostics?: ArchitectureDiagnostic[];
     sourceFiles?: string[];
+    drift?: ArchitectureMemoryDriftSummary;
   } = {}
 ): ArchitectureModelSnapshot {
   const root = resolve(workspace);
@@ -215,8 +244,50 @@ export function architectureSnapshotFromMemory(
       revision: memory.record.revision,
       capturedAt: memory.record.capturedAt,
       historyCount: memory.historyCount,
-      state
+      state,
+      provenance: memory.record.provenance,
+      ...(options.drift ? { drift: options.drift } : {})
     }
+  };
+}
+
+export function architectureWorkspaceDrift(
+  previousFiles: ArchitectureWorkspaceFile[] | undefined,
+  currentFiles: ArchitectureWorkspaceFile[]
+): ArchitectureMemoryDriftSummary | null {
+  if (previousFiles === undefined) return null;
+  const previous = workspaceFileMap(previousFiles);
+  const current = workspaceFileMap(currentFiles);
+  if (!previous || !current) return null;
+  const added: string[] = [];
+  const removed: string[] = [];
+  const changed: string[] = [];
+
+  for (const [path, file] of current) {
+    const before = previous.get(path);
+    if (!before) {
+      added.push(path);
+    } else if (before.size !== file.size || before.mtimeMs !== file.mtimeMs) {
+      changed.push(path);
+    }
+  }
+  for (const path of previous.keys()) {
+    if (!current.has(path)) removed.push(path);
+  }
+  added.sort();
+  removed.sort();
+  changed.sort();
+  return {
+    total: added.length + removed.length + changed.length,
+    addedCount: added.length,
+    removedCount: removed.length,
+    changedCount: changed.length,
+    added: added.slice(0, MAX_DRIFT_PATHS_PER_KIND),
+    removed: removed.slice(0, MAX_DRIFT_PATHS_PER_KIND),
+    changed: changed.slice(0, MAX_DRIFT_PATHS_PER_KIND),
+    truncated: added.length > MAX_DRIFT_PATHS_PER_KIND
+      || removed.length > MAX_DRIFT_PATHS_PER_KIND
+      || changed.length > MAX_DRIFT_PATHS_PER_KIND
   };
 }
 
@@ -267,7 +338,11 @@ function parseArchitectureHistoryIndex(value: unknown): ArchitectureMemoryHistor
   }
   const revisions = index.revisions as Array<Partial<ArchitectureMemoryRevisionSummary>>;
   const seen = new Set<number>();
+  const normalizedRevisions: ArchitectureMemoryRevisionSummary[] = [];
   for (const revision of revisions) {
+    const provenance = revision.provenance === undefined
+      ? null
+      : parseArchitectureProvenance(revision.provenance);
     if (
       !Number.isInteger(revision.revision)
       || Number(revision.revision) < 1
@@ -277,15 +352,24 @@ function parseArchitectureHistoryIndex(value: unknown): ArchitectureMemoryHistor
       || !isNonNegativeInteger(revision.sourceCount)
       || !isNonNegativeInteger(revision.nodeCount)
       || !isNonNegativeInteger(revision.viewCount)
+      || !provenance
     ) {
       return null;
     }
     seen.add(Number(revision.revision));
+    normalizedRevisions.push({
+      revision: Number(revision.revision),
+      capturedAt: revision.capturedAt,
+      sourceCount: Number(revision.sourceCount),
+      nodeCount: Number(revision.nodeCount),
+      viewCount: Number(revision.viewCount),
+      provenance
+    });
   }
   return {
     version: 1,
     currentRevision: index.currentRevision ?? null,
-    revisions: revisions as ArchitectureMemoryRevisionSummary[]
+    revisions: normalizedRevisions
   };
 }
 
@@ -333,12 +417,54 @@ function architectureMemoryRevisionSummary(
     capturedAt: record.capturedAt,
     sourceCount: record.snapshot.sourceFiles.length,
     nodeCount: Object.keys(record.snapshot.nodes).length,
-    viewCount: record.snapshot.views.length
+    viewCount: record.snapshot.views.length,
+    provenance: record.provenance
   };
 }
 
 function isNonNegativeInteger(value: unknown): value is number {
   return Number.isInteger(value) && Number(value) >= 0;
+}
+
+function normalizeWorkspaceFiles(
+  files: ArchitectureWorkspaceFile[]
+): ArchitectureWorkspaceFile[] {
+  const normalized = workspaceFileMap(files);
+  if (!normalized) {
+    throw new Error("Architecture workspace file manifest is invalid");
+  }
+  return [...normalized.values()]
+    .sort((left, right) => left.path.localeCompare(right.path));
+}
+
+function workspaceFileMap(
+  files: ArchitectureWorkspaceFile[]
+): Map<string, ArchitectureWorkspaceFile> | null {
+  if (!Array.isArray(files) || files.length > MAX_WORKSPACE_FILES) return null;
+  const normalized = new Map<string, ArchitectureWorkspaceFile>();
+  for (const file of files) {
+    if (
+      !file
+      || typeof file.path !== "string"
+      || file.path.length === 0
+      || file.path.length > 1024
+      || isAbsolute(file.path)
+      || file.path === ".."
+      || file.path.startsWith(`..${sep}`)
+      || !Number.isFinite(file.size)
+      || file.size < 0
+      || !Number.isFinite(file.mtimeMs)
+      || file.mtimeMs < 0
+    ) {
+      return null;
+    }
+    normalized.set(file.path, {
+      path: file.path,
+      size: file.size,
+      mtimeMs: file.mtimeMs
+    });
+  }
+  return normalized;
 }
 
 async function readMemoryRecord(path: string): Promise<ArchitectureMemoryRecord | null> {
@@ -375,7 +501,12 @@ function parseMemoryRecord(value: unknown): ArchitectureMemoryRecord | null {
   ) {
     return null;
   }
-  return record as ArchitectureMemoryRecord;
+  const provenance = parseArchitectureProvenance(record.provenance);
+  if (!provenance) return null;
+  return {
+    ...(record as Omit<ArchitectureMemoryRecord, "provenance">),
+    provenance
+  };
 }
 
 async function architectureHistoryFiles(historyDirectory: string): Promise<string[]> {
@@ -435,6 +566,13 @@ function architectureMemoryMarkdown(record: ArchitectureMemoryRecord): string {
     `Captured: ${record.capturedAt}`,
     `Architecture source fingerprint: ${record.sourceFingerprint}`,
     `Workspace fingerprint: ${record.workspaceFingerprint}`,
+    `Origin: ${record.provenance.origin}`,
+    ...(record.provenance.runId ? [`Run: ${record.provenance.runId}`] : []),
+    ...(record.provenance.taskId ? [`Task: ${record.provenance.taskId}`] : []),
+    ...(record.provenance.turnId ? [`Turn: ${record.provenance.turnId}`] : []),
+    ...(record.provenance.workerIds.length
+      ? [`Workers: ${record.provenance.workerIds.join(", ")}`]
+      : []),
     "",
     "This is a derived, fallible memory of the project architecture. Verify relevant claims against current source code before changing the project.",
     "",
@@ -455,6 +593,53 @@ function architectureMemoryMarkdown(record: ArchitectureMemoryRecord): string {
     }
   }
   return truncateUtf8(`${lines.join("\n").trim()}\n`, MAX_MARKDOWN_BYTES);
+}
+
+function workspaceProvenance(): ArchitectureRevisionProvenance {
+  return { origin: "workspace", workerIds: [] };
+}
+
+function parseArchitectureProvenance(
+  value: unknown
+): ArchitectureRevisionProvenance | null {
+  if (value === undefined) return workspaceProvenance();
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const provenance = value as Partial<ArchitectureRevisionProvenance>;
+  if (
+    (provenance.origin !== "workspace" && provenance.origin !== "run")
+    || !Array.isArray(provenance.workerIds)
+    || provenance.workerIds.length > 500
+    || !provenance.workerIds.every(isBoundedIdentifier)
+    || !optionalIdentifier(provenance.runId)
+    || !optionalIdentifier(provenance.taskId)
+    || !optionalIdentifier(provenance.turnId)
+    || (
+      provenance.runStatus !== undefined
+      && !["completed", "failed", "cancelled"].includes(provenance.runStatus)
+    )
+    || (
+      provenance.origin === "run"
+      && (!provenance.runId || !provenance.runStatus)
+    )
+  ) {
+    return null;
+  }
+  return {
+    origin: provenance.origin,
+    ...(provenance.runId ? { runId: provenance.runId } : {}),
+    ...(provenance.runStatus ? { runStatus: provenance.runStatus } : {}),
+    ...(provenance.taskId ? { taskId: provenance.taskId } : {}),
+    ...(provenance.turnId ? { turnId: provenance.turnId } : {}),
+    workerIds: [...new Set(provenance.workerIds)]
+  };
+}
+
+function isBoundedIdentifier(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= 256;
+}
+
+function optionalIdentifier(value: unknown): boolean {
+  return value === undefined || isBoundedIdentifier(value);
 }
 
 function truncateUtf8(value: string, maxBytes: number): string {

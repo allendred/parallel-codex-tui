@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   addContextReference,
   chatContextStorageKey,
+  contextReferenceKey,
   contextReferenceLabel,
   loadChatContextDraft,
   normalizeContextReferences,
@@ -52,13 +53,20 @@ describe("desktop chat context", () => {
         scope: "execution",
         nodeId: "worker_actor_1",
         label: "Actor · Renderer",
-        description: "Implements the diagram"
+        description: "Implements the diagram",
+        relationships: ["Actor writes Renderer", "Critic reviews Renderer"],
+        memoryRevision: 4,
+        memoryState: "historical",
+        memoryCapturedAt: "2026-07-26T05:00:00.000Z"
       },
       {
         kind: "architecture",
         scope: "execution",
         nodeId: "worker_actor_1",
-        label: "Duplicate"
+        label: "Current Actor",
+        memoryRevision: 5,
+        memoryState: "current",
+        memoryCapturedAt: "2026-07-27T05:00:00.000Z"
       },
       {
         kind: "architecture",
@@ -68,13 +76,74 @@ describe("desktop chat context", () => {
       }
     ]);
 
-    expect(references).toHaveLength(2);
-    expect(contextReferenceLabel(references[0]!, null)).toBe("执行 · Actor · Renderer");
-    expect(contextReferenceLabel(references[1]!, null)).toBe("工程 · Desktop shell");
+    expect(references).toHaveLength(3);
+    expect(references[0]).toMatchObject({
+      relationships: ["Actor writes Renderer", "Critic reviews Renderer"],
+      memoryRevision: 4,
+      memoryState: "historical",
+      memoryCapturedAt: "2026-07-26T05:00:00.000Z"
+    });
+    expect(contextReferenceLabel(references[0]!, null))
+      .toBe("执行 · Actor · Renderer · v4 · 历史版本");
+    expect(contextReferenceLabel(references[1]!, null))
+      .toBe("执行 · Current Actor · v5");
+    expect(contextReferenceLabel(references[2]!, null)).toBe("工程 · Desktop shell");
     expect(contextReferenceLabel(references[0]!, null, createTranslator("en-US")))
-      .toBe("Execution · Actor · Renderer");
-    expect(contextReferenceLabel(references[1]!, null, createTranslator("en-US")))
+      .toBe("Execution · Actor · Renderer · v4 · Historical");
+    expect(contextReferenceLabel(references[2]!, null, createTranslator("en-US")))
       .toBe("Project · Desktop shell");
+  });
+
+  it("persists architecture evidence and keeps memory revisions distinct", () => {
+    const storage = memoryStorage();
+    const references = [
+      {
+        kind: "architecture" as const,
+        scope: "system" as const,
+        nodeId: "desktop.renderer",
+        label: "Renderer",
+        description: "Desktop presentation layer",
+        sourcePath: "apps/desktop/src/renderer",
+        relationships: ["Renderer calls daemon"],
+        memoryRevision: 3,
+        memoryState: "historical" as const,
+        memoryCapturedAt: "2026-07-25T05:00:00.000Z"
+      },
+      {
+        kind: "architecture" as const,
+        scope: "system" as const,
+        nodeId: "desktop.renderer",
+        label: "Renderer",
+        description: "Current desktop presentation layer",
+        sourcePath: "apps/desktop/src/renderer",
+        relationships: ["Renderer calls daemon", "Renderer renders LikeC4"],
+        memoryRevision: 4,
+        memoryState: "current" as const,
+        memoryCapturedAt: "2026-07-26T05:00:00.000Z"
+      }
+    ];
+
+    saveChatContextDraft(storage, "/tmp/project", "task-1", references);
+
+    expect(loadChatContextDraft(storage, "/tmp/project", "task-1")).toEqual(references);
+    expect(contextReferenceKey(references[0]!))
+      .toBe("architecture:system:desktop.renderer:3:historical");
+    expect(contextReferenceKey(references[1]!))
+      .toBe("architecture:system:desktop.renderer:4:current");
+  });
+
+  it("rejects malformed optional architecture evidence instead of partially restoring it", () => {
+    expect(normalizeContextReferences([
+      {
+        kind: "architecture",
+        scope: "system",
+        nodeId: "desktop.renderer",
+        label: "Renderer",
+        relationships: ["valid", ""],
+        memoryRevision: 0,
+        memoryCapturedAt: "yesterday"
+      }
+    ])).toEqual([]);
   });
 });
 

@@ -85,6 +85,16 @@ describe("buildExecutionArchitectureSource", () => {
       navigation: { kind: "plan", featureId: "0002-execution-model" }
     });
     expect(result.nodes.task_root.relationships).toContain("Judge plans Task");
+    expect(result.nodes.worker_actor_codex_0002.connections).toContainEqual({
+      nodeId: "worker_critic_claude_0002",
+      direction: "outgoing",
+      label: "hands off"
+    });
+    expect(result.nodes.worker_critic_claude_0002.connections).toContainEqual({
+      nodeId: "worker_actor_codex_0002",
+      direction: "incoming",
+      label: "hands off"
+    });
   });
 
   it("keeps node identifiers unique when sanitized ids collide", () => {
