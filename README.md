@@ -96,7 +96,7 @@ Built with Codex-assisted development.
 
 ## Current Release
 
-`v0.4.8` is available from [npm](https://www.npmjs.com/package/parallel-codex-tui/v/0.4.8) and as a [GitHub Release](https://github.com/allendred/parallel-codex-tui/releases/tag/v0.4.8). This release turns desktop project-architecture generation into a durable review transaction. Analyze and update runs snapshot the accepted `.c4` baseline, validate the Agent proposal with LikeC4, restore the accepted sources, and present source, node, and view differences before any change is applied. Invalid or discarded candidates leave the accepted model untouched; successful applications create a memory revision and retain one restart-safe undo record. Concurrent source edits stop apply or rollback instead of being overwritten. The release also adds bounded project-drift evidence, revision attribution, source-linked change mapping, direct-impact exploration, and bilingual impact-analysis drafts while retaining the TUI, local daemon, session recovery, role/model control, bounded Worker-log navigation, and execution views introduced in `v0.4.7`.
+`v0.4.9` is available from [npm](https://www.npmjs.com/package/parallel-codex-tui/v/0.4.9) and as a [GitHub Release](https://github.com/allendred/parallel-codex-tui/releases/tag/v0.4.9). This release makes project-architecture review visible throughout the Desktop workflow. The app now refreshes architecture drift when a Worker run finishes even if the Architecture view is closed, shows a bilingual review count on the Architecture tab, and synchronizes that indicator after candidates are applied, discarded, or rolled back. A generating candidate is finalized only after a new terminal run is observed and no run remains active; the accepted `.c4` model still changes only after explicit confirmation. The Release workflow now uploads only supported Desktop distributions and their blockmaps, preventing Electron Builder diagnostics from appearing as public assets. See [CHANGELOG.md](CHANGELOG.md) for the complete release notes.
 
 Interactive Main and parallel executions run in a detached, per-request Supervisor after the Router resolves in the foreground; headless submissions route inside that Supervisor. `Ctrl+C` closes the outer TUI without stopping an attached run, reopening the same workspace restores its live events or terminal result, and `Esc` remains the explicit cancellation command. One TUI owns the control lease while additional TUIs observe the same run; an observer takes control automatically after the prior controller detaches or exits.
 
@@ -799,12 +799,12 @@ The release job installs npm `^11.5.1`, runs on Node `24.15.x`, publishes the pr
 To publish a release, update `package.json` and `src/version.ts` to the same version, then push a matching tag:
 
 ```bash
-VERSION=0.4.8
+VERSION=0.4.9
 git tag "v$VERSION"
 git push origin "v$VERSION"
 ```
 
-You can also run the Release workflow manually and enter the same tag value. The release tag must match `package.json`; for example, package version `0.4.8` requires tag `v0.4.8`. Published tags such as `v0.2.10` are immutable and must not be moved or reused.
+You can also run the Release workflow manually and enter the same tag value. The release tag must match `package.json`; for example, package version `0.4.9` requires tag `v0.4.9`. Published tags such as `v0.2.10` are immutable and must not be moved or reused.
 
 ## Publishing Hygiene
 

@@ -1,6 +1,6 @@
 {
   "name": "parallel-codex-tui",
-  "version": "0.4.8",
+  "version": "0.4.9",
   "description": "A TypeScript TUI wrapper for routed parallel coding with Codex and Claude workers.",
   "license": "MIT",
   "type": "module",
@@ -33,6 +33,7 @@
   "files": [
     "dist/",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE",
     ".parallel-codex/config.example.toml"
   ],

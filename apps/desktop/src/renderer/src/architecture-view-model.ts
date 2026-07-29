@@ -1,10 +1,12 @@
 import type {
+  ArchitectureCandidateState,
   ArchitectureExecutionTask,
   ArchitectureMemorySummary,
   ArchitectureModelSnapshot,
   ArchitectureNodeContext,
   ArchitectureRevisionProvenance,
-  ArchitectureScope
+  ArchitectureScope,
+  ArchitectureUpdateState
 } from "../../shared/architecture.js";
 import type {
   DiffSource,
@@ -80,6 +82,17 @@ export interface ArchitectureNodeImpact {
   changedNodeCount: number;
 }
 
+export type ArchitectureReviewAttentionKind =
+  | "drift"
+  | "candidate-generating"
+  | "candidate-ready"
+  | "candidate-invalid";
+
+export interface ArchitectureReviewAttention {
+  kind: ArchitectureReviewAttentionKind;
+  count: number;
+}
+
 export function architectureScopeLabel(
   scope: ArchitectureScope,
   t: Translator = defaultTranslator
@@ -118,6 +131,46 @@ export function architectureRunCompletionSignal(runs: RunView[]): string {
   return latest
     ? `${latest.run_id}:${latest.status}:${latest.finished_at ?? latest.updated_at}`
     : "none";
+}
+
+export function architectureReviewAttention(
+  snapshot: ArchitectureModelSnapshot | null,
+  update: ArchitectureUpdateState
+): ArchitectureReviewAttention | null {
+  const candidate = update.candidate;
+  if (candidate) {
+    return {
+      kind: `candidate-${candidate.state}`,
+      count: Math.max(1, candidate.sourceChanges.total)
+    };
+  }
+  const drift = snapshot?.memory?.state === "workspace-changed"
+    ? snapshot.memory.drift
+    : null;
+  return drift
+    ? {
+        kind: "drift",
+        count: Math.max(1, drift.total)
+      }
+    : null;
+}
+
+export function shouldFinalizeArchitectureCandidate({
+  previousRunCompletionSignal,
+  runCompletionSignal,
+  candidateState,
+  hasActiveRun
+}: {
+  previousRunCompletionSignal: string | null;
+  runCompletionSignal: string;
+  candidateState: ArchitectureCandidateState | null;
+  hasActiveRun: boolean;
+}): boolean {
+  return candidateState === "generating"
+    && !hasActiveRun
+    && previousRunCompletionSignal !== null
+    && runCompletionSignal !== "none"
+    && previousRunCompletionSignal !== runCompletionSignal;
 }
 
 export function architectureRevisionProvenance(

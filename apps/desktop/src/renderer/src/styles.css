@@ -147,9 +147,11 @@ html[data-platform="darwin"] .app-header { padding-left: 74px; }
 .view-tabs button { display: flex; align-items: center; gap: 6px; height: 41px; padding: 0 10px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; }
 .view-tabs button:hover { color: var(--text-soft); }
 .view-tabs button.active { border-bottom-color: var(--cyan); background: #181f21; color: var(--text) !important; }
+.view-tabs button.needs-attention:not(.active) { color: var(--amber); }
 .view-tabs button:disabled { color: #4f585b; cursor: default; }
 .view-tabs button:disabled:hover { color: #4f585b; }
 .view-tabs small { min-width: 16px; padding: 1px 4px; border-radius: 4px; background: var(--surface-3); color: var(--muted); text-align: center; }
+.view-tabs small.view-tab-attention { background: #3c2d16; color: #f0c674; }
 .view-tabs-spacer { min-width: 4px; flex: 1; }
 .view-tabs .view-tab-action { width: 32px; padding: 0; justify-content: center; }
 .view-tabs .view-tab-action.selected { color: var(--cyan); }

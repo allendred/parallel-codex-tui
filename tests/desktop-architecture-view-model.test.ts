@@ -5,11 +5,13 @@ import {
   architectureDifference,
   architectureImpactDiffSourceIds,
   architectureNodeImpact,
+  architectureReviewAttention,
   architectureRevisionProvenance,
   architectureRunCompletionSignal,
   architectureScopeLabel,
   architectureReferenceForNode,
   executionArchitectureTask,
+  shouldFinalizeArchitectureCandidate,
   shouldAutomaticallyAnalyzeArchitecture
 } from "../apps/desktop/src/renderer/src/architecture-view-model.js";
 import type { ArchitectureModelSnapshot } from "../apps/desktop/src/shared/architecture.js";
@@ -149,6 +151,113 @@ describe("desktop Architecture view model", () => {
     expect(architectureRunCompletionSignal([failed, completed, running])).toBe(
       "run-3:failed:2026-07-28T01:03:01.000Z"
     );
+  });
+
+  it("surfaces architecture drift and candidate review attention", () => {
+    const current = architectureSnapshot({});
+    const drift = {
+      total: 3,
+      addedCount: 1,
+      removedCount: 1,
+      changedCount: 1,
+      added: ["src/new.ts"],
+      removed: ["src/old.ts"],
+      changed: ["src/app.ts"],
+      truncated: false
+    };
+    const stale: ArchitectureModelSnapshot = {
+      ...current,
+      stale: true,
+      memory: {
+        revision: 4,
+        capturedAt: "2026-07-28T01:00:00.000Z",
+        historyCount: 4,
+        state: "workspace-changed",
+        drift
+      }
+    };
+    const emptyUpdate = { candidate: null, rollback: null };
+
+    expect(architectureReviewAttention(stale, emptyUpdate)).toEqual({
+      kind: "drift",
+      count: 3
+    });
+    expect(architectureReviewAttention(current, emptyUpdate)).toBeNull();
+    expect(architectureReviewAttention(stale, {
+      candidate: {
+        version: 1,
+        id: "candidate-1",
+        createdAt: "2026-07-28T01:05:00.000Z",
+        state: "ready",
+        baseRevision: 4,
+        sourceChanges: {
+          total: 2,
+          addedCount: 1,
+          removedCount: 0,
+          changedCount: 1,
+          added: ["architecture/api.c4"],
+          removed: [],
+          changed: ["architecture/system.c4"],
+          truncated: false
+        },
+        snapshot: current
+      },
+      rollback: null
+    })).toEqual({
+      kind: "candidate-ready",
+      count: 2
+    });
+    expect(architectureReviewAttention(current, {
+      candidate: {
+        version: 1,
+        id: "candidate-2",
+        createdAt: "2026-07-28T01:06:00.000Z",
+        state: "generating",
+        baseRevision: 4,
+        sourceChanges: {
+          total: 0,
+          addedCount: 0,
+          removedCount: 0,
+          changedCount: 0,
+          added: [],
+          removed: [],
+          changed: [],
+          truncated: false
+        },
+        snapshot: null
+      },
+      rollback: null
+    })).toEqual({
+      kind: "candidate-generating",
+      count: 1
+    });
+  });
+
+  it("finalizes a generating architecture candidate only after a new run completes", () => {
+    const ready = {
+      previousRunCompletionSignal: "run-1:completed:2026-07-28T01:00:00.000Z",
+      runCompletionSignal: "run-2:completed:2026-07-28T01:05:00.000Z",
+      candidateState: "generating" as const,
+      hasActiveRun: false
+    };
+
+    expect(shouldFinalizeArchitectureCandidate(ready)).toBe(true);
+    expect(shouldFinalizeArchitectureCandidate({
+      ...ready,
+      previousRunCompletionSignal: null
+    })).toBe(false);
+    expect(shouldFinalizeArchitectureCandidate({
+      ...ready,
+      runCompletionSignal: ready.previousRunCompletionSignal
+    })).toBe(false);
+    expect(shouldFinalizeArchitectureCandidate({
+      ...ready,
+      candidateState: "ready"
+    })).toBe(false);
+    expect(shouldFinalizeArchitectureCandidate({
+      ...ready,
+      hasActiveRun: true
+    })).toBe(false);
   });
 
   it("attributes an architecture revision to its terminal run and latest Task turn", () => {
