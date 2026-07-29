@@ -27,6 +27,7 @@ export function buildExecutionArchitectureSource(
     kind: "task",
     description: `Task state: ${task.status}`,
     relationships: [],
+    connections: [],
     navigation: { kind: "plan" }
   };
   model.push(elementSource(taskId, "task", task.title, `State: ${task.status}`, stateColor(task.status)));
@@ -118,6 +119,7 @@ function featureNode(id: string, feature: ArchitectureExecutionFeature): Archite
     kind: "feature",
     description: feature.description,
     relationships: [],
+    connections: [],
     navigation: { kind: "plan", featureId: feature.id }
   };
 }
@@ -129,6 +131,7 @@ function workerNode(id: string, worker: ArchitectureExecutionWorker): Architectu
     kind: worker.role,
     description: workerDescription(worker),
     relationships: [],
+    connections: [],
     navigation: { kind: "worker", workerId: worker.id }
   };
 }
@@ -177,6 +180,16 @@ function addRelation(
   const summary = `${relationshipNodeLabel(nodes[source])} ${label} ${relationshipNodeLabel(nodes[target])}`;
   nodes[source]?.relationships.push(summary);
   nodes[target]?.relationships.push(summary);
+  nodes[source]?.connections?.push({
+    nodeId: target,
+    direction: "outgoing",
+    label
+  });
+  nodes[target]?.connections?.push({
+    nodeId: source,
+    direction: "incoming",
+    label
+  });
 }
 
 function relationshipNodeLabel(node: ArchitectureNodeContext | undefined): string {

@@ -67,6 +67,11 @@ describe("desktop Chinese interface", () => {
     expect(architecture).toContain('t("这是已保存的历史快照，使用前请与当前工程核对。")');
     expect(architecture).toContain('t("返回当前架构")');
     expect(architecture).toContain("loadSystemArchitectureRevision");
+    expect(architecture).toContain("beginSystemArchitectureUpdate");
+    expect(architecture).toContain("finalizeSystemArchitectureUpdate");
+    expect(architecture).toContain('t("确认应用")');
+    expect(architecture).toContain('t("放弃候选")');
+    expect(architecture).toContain('t("撤销更新")');
     expect(architecture).toContain('snapshot?.status === "missing" && !snapshot.model');
     expect(controlCenter).toContain("控制中心");
     expect(sessions).toContain("会话管理");
