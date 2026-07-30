@@ -26,6 +26,7 @@ export interface StoredArchitectureCandidate {
   id: string;
   createdAt: string;
   state: "generating" | "ready" | "invalid";
+  submissionRoundId?: string;
   baseRevision: number | null;
   baselineSources: StoredArchitectureSource[];
   proposedSources?: StoredArchitectureSource[];
@@ -136,6 +137,7 @@ function parseCandidate(
     || typeof candidate.createdAt !== "string"
     || !Number.isFinite(Date.parse(candidate.createdAt))
     || !["generating", "ready", "invalid"].includes(candidate.state ?? "")
+    || !optionalIdentifier(candidate.submissionRoundId)
     || !optionalRevision(candidate.baseRevision)
     || !baselineSources
     || (candidate.state === "generating" && proposedSources !== undefined)
@@ -149,6 +151,9 @@ function parseCandidate(
     id: candidate.id,
     createdAt: candidate.createdAt,
     state: candidate.state as StoredArchitectureCandidate["state"],
+    ...(candidate.submissionRoundId
+      ? { submissionRoundId: candidate.submissionRoundId }
+      : {}),
     baseRevision: candidate.baseRevision ?? null,
     baselineSources,
     ...(proposedSources ? { proposedSources } : {}),

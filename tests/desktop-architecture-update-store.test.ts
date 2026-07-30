@@ -17,6 +17,7 @@ describe("desktop architecture update storage", () => {
       id: "candidate-1",
       createdAt: "2026-07-28T08:00:00.000Z",
       state: "ready",
+      submissionRoundId: "round-architecture:candidate-1",
       baseRevision: 3,
       baselineSources: [{
         path: "architecture/system.c4",
@@ -53,6 +54,7 @@ describe("desktop architecture update storage", () => {
     expect(await readArchitectureCandidate(workspace)).toMatchObject({
       id: "candidate-1",
       state: "ready",
+      submissionRoundId: "round-architecture:candidate-1",
       provenance: { workerIds: ["actor-1"] }
     });
     expect(await readArchitectureRollback(workspace)).toMatchObject({
@@ -80,6 +82,24 @@ describe("desktop architecture update storage", () => {
     })).rejects.toThrow("malformed");
   });
 
+  it("keeps legacy generating candidates without a submission round readable", async () => {
+    const workspace = await mkdtemp(join(tmpdir(), "pct-architecture-update-"));
+    await writeArchitectureCandidate(workspace, {
+      version: 1,
+      id: "candidate-legacy",
+      createdAt: "2026-07-28T08:00:00.000Z",
+      state: "generating",
+      baseRevision: null,
+      baselineSources: []
+    });
+
+    expect(await readArchitectureCandidate(workspace)).toMatchObject({
+      id: "candidate-legacy",
+      state: "generating"
+    });
+    expect((await readArchitectureCandidate(workspace))?.submissionRoundId).toBeUndefined();
+  });
+
   it("ignores malformed persisted candidate records", async () => {
     const workspace = await mkdtemp(join(tmpdir(), "pct-architecture-update-"));
     const directory = join(workspace, ".parallel-codex", "architecture");
@@ -99,5 +119,19 @@ describe("desktop architecture update storage", () => {
     );
 
     expect(await readArchitectureCandidate(workspace)).toBeNull();
+  });
+
+  it("rejects malformed candidate submission round ids", async () => {
+    const workspace = await mkdtemp(join(tmpdir(), "pct-architecture-update-"));
+
+    await expect(writeArchitectureCandidate(workspace, {
+      version: 1,
+      id: "candidate-round",
+      createdAt: "2026-07-28T08:00:00.000Z",
+      state: "generating",
+      submissionRoundId: "",
+      baseRevision: null,
+      baselineSources: []
+    })).rejects.toThrow("malformed");
   });
 });

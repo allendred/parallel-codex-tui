@@ -219,7 +219,7 @@ describe("package metadata", () => {
     expect(readme).toContain("First launch creates the local config automatically");
     expect(readme).toContain("## Requirements");
     expect(readme).toContain("## Current Release");
-    expect(readme).toContain("v0.4.9` is available from [npm]");
+    expect(readme).toContain("v0.5.0` is available from [npm]");
     expect(readme).toContain("`Ctrl+T`, then `C`, opens every persisted Main conversation");
     expect(readme).toContain("`.parallel-codex/sessions/main/conversations/<conversation>/`");
     expect(readme).toContain("restores those exact Main bindings");
@@ -592,8 +592,8 @@ describe("package metadata", () => {
     expect(readme).toContain('git tag "v$VERSION"');
     expect(readme).toContain('git push origin "v$VERSION"');
     expect(readme).toContain("The release tag must match `package.json`");
-    expect(readme).toContain("VERSION=0.4.9");
-    expect(readme).toContain("package version `0.4.9` requires tag `v0.4.9`");
+    expect(readme).toContain("VERSION=0.5.0");
+    expect(readme).toContain("package version `0.5.0` requires tag `v0.5.0`");
     expect(readme).toContain("Published tags such as `v0.2.10` are immutable");
   });
 

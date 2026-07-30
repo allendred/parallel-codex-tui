@@ -43,6 +43,16 @@ export interface ArchitectureMemoryDriftSummary {
 
 export type ArchitectureCandidateState = "generating" | "ready" | "invalid";
 
+const ARCHITECTURE_CANDIDATE_IDEMPOTENCY_PREFIX = "architecture:";
+
+export function architectureCandidateIdempotencyKey(candidateId: string): string {
+  return `${ARCHITECTURE_CANDIDATE_IDEMPOTENCY_PREFIX}${candidateId}`;
+}
+
+export function architectureCandidateSubmissionRoundId(candidateId: string): string {
+  return `round-${architectureCandidateIdempotencyKey(candidateId)}`;
+}
+
 export interface ArchitectureSourceChangeSummary {
   total: number;
   addedCount: number;
@@ -59,6 +69,7 @@ export interface ArchitectureCandidateSnapshot {
   id: string;
   createdAt: string;
   state: ArchitectureCandidateState;
+  submissionRoundId?: string;
   baseRevision: number | null;
   sourceChanges: ArchitectureSourceChangeSummary;
   snapshot: ArchitectureModelSnapshot | null;

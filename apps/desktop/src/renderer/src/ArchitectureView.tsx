@@ -46,15 +46,20 @@ import {
   localizedArchitectureText
 } from "../../shared/architecture-localization.js";
 import {
+  architectureCandidateRecoveryDelay,
+  architectureCandidateSubmissionRun,
   architectureChangeCoverage,
   architectureCodeChanges,
   architectureDifference,
   architectureImpactDiffSourceIds,
   architectureNodeImpact,
   architectureReviewAttention,
+  architectureRevisionProvenance,
+  architectureRunCompletionSignal,
   architectureScopeLabel,
   architectureReferenceForNode,
   executionArchitectureTask,
+  shouldFinalizeArchitectureCandidate,
   shouldAutomaticallyAnalyzeArchitecture,
   type ArchitectureChangeKind,
   type ArchitectureCodeChange,
@@ -74,6 +79,7 @@ import { loadTaskDiff } from "./api.js";
 import type {
   DiffSource,
   MessageContextReference,
+  RunView,
   TaskSnapshot
 } from "./types.js";
 import { useI18n, type Translator } from "./i18n.js";
@@ -93,7 +99,7 @@ const EMPTY_ARCHITECTURE_UPDATE: ArchitectureUpdateState = {
 export function ArchitectureView({
   workspace,
   task,
-  runCompletionSignal,
+  runs,
   revisionProvenance,
   onReference,
   onAsk,
@@ -107,19 +113,23 @@ export function ArchitectureView({
 }: {
   workspace: string;
   task: TaskSnapshot | null;
-  runCompletionSignal: string;
+  runs: RunView[];
   revisionProvenance: ArchitectureRevisionProvenance | null;
   onReference: (reference: MessageContextReference) => void;
   onAsk: (reference: MessageContextReference) => void;
   onOpenPlan: (featureId?: string) => void;
   onOpenWorker: (workerId: string) => void;
   onDraftRequest: (text: string) => void;
-  onAnalyzeProject: (mode: ProjectArchitectureRequestMode) => Promise<void>;
+  onAnalyzeProject: (
+    mode: ProjectArchitectureRequestMode,
+    candidateId: string
+  ) => Promise<void>;
   generationDisabled: boolean;
   onAttentionChange: (attention: ArchitectureReviewAttention | null) => void;
   onError: (message: string) => void;
 }) {
   const { locale, t } = useI18n();
+  const runCompletionSignal = architectureRunCompletionSignal(runs);
   const [scope, setScope] = useState<ArchitectureScope>("system");
   const [snapshot, setSnapshot] = useState<ArchitectureModelSnapshot | null>(null);
   const [architectureUpdate, setArchitectureUpdate] =
@@ -136,8 +146,7 @@ export function ArchitectureView({
   const [loading, setLoading] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [updateBusy, setUpdateBusy] = useState(false);
-  const [pendingAnalysisCompletionSignal, setPendingAnalysisCompletionSignal] =
-    useState<string | null>(null);
+  const [candidateRecoveryRevision, setCandidateRecoveryRevision] = useState(0);
   const [comparison, setComparison] = useState<{
     key: string;
     difference: ArchitectureDifference;
@@ -145,6 +154,7 @@ export function ArchitectureView({
   const requestId = useRef(0);
   const lastAutomaticLoadSignal = useRef<string | null>(null);
   const lastRunCompletionSignal = useRef(runCompletionSignal);
+  const candidateRunCompletionSignal = useRef(runCompletionSignal);
   const pendingRevisionProvenance = useRef<ArchitectureRevisionProvenance | null>(null);
   const lastPresentedCandidate = useRef<string | null>(null);
   const diagramApi = useRef<DiagramApi | null>(null);
@@ -310,7 +320,6 @@ export function ArchitectureView({
       || memorySelection !== "current"
       || generationDisabled
       || generating
-      || pendingAnalysisCompletionSignal !== null
       || loading
       || architectureUpdate.candidate !== null
     ) {
@@ -326,7 +335,6 @@ export function ArchitectureView({
     load,
     loading,
     memorySelection,
-    pendingAnalysisCompletionSignal,
     scope,
     architectureUpdate.candidate
   ]);
@@ -434,32 +442,54 @@ export function ArchitectureView({
   }, [comparedRevision, comparisonKey, previousRevision, scope, workspace]);
 
   useEffect(() => {
+    const recoveryDelay = architectureCandidateRecoveryDelay(
+      architectureUpdate.candidate,
+      runs,
+      generationDisabled
+    );
+    if (recoveryDelay === null) return;
+    const timer = window.setTimeout(() => {
+      setCandidateRecoveryRevision((current) => current + 1);
+    }, Math.max(25, recoveryDelay));
+    return () => window.clearTimeout(timer);
+  }, [architectureUpdate.candidate, generationDisabled, runs]);
+
+  useEffect(() => {
     const candidate = architectureUpdate.candidate;
+    const previousRunCompletionSignal = candidateRunCompletionSignal.current;
+    candidateRunCompletionSignal.current = runCompletionSignal;
     if (
       scope !== "system"
-      || candidate?.state !== "generating"
       || generating
       || updateBusy
       || loading
       || generationDisabled
-      || (
-        pendingAnalysisCompletionSignal !== null
-        && runCompletionSignal === pendingAnalysisCompletionSignal
-      )
+      || !shouldFinalizeArchitectureCandidate({
+        candidate,
+        runs,
+        previousRunCompletionSignal,
+        runCompletionSignal,
+        hasActiveRun: generationDisabled
+      })
     ) {
       return;
     }
     let active = true;
     setUpdateBusy(true);
-    const provenance = pendingRevisionProvenance.current
-      ?? revisionProvenance
-      ?? undefined;
+    const submissionRun = architectureCandidateSubmissionRun(candidate, runs);
+    const provenance = submissionRun
+      ? architectureRevisionProvenance(runs, task, submissionRun.run_id)
+      : candidate?.submissionRoundId
+        ? null
+        : pendingRevisionProvenance.current ?? revisionProvenance;
     pendingRevisionProvenance.current = null;
-    void window.parallelCodex.finalizeSystemArchitectureUpdate(workspace, provenance)
+    void window.parallelCodex.finalizeSystemArchitectureUpdate(
+      workspace,
+      provenance ?? undefined
+    )
       .then(async (nextUpdate) => {
         if (!active) return;
         setArchitectureUpdate(nextUpdate);
-        setPendingAnalysisCompletionSignal(null);
         setUpdateBusy(false);
         await load(false);
       })
@@ -474,27 +504,20 @@ export function ArchitectureView({
     };
   }, [
     architectureUpdate.candidate,
+    candidateRecoveryRevision,
     generating,
     generationDisabled,
     load,
     loading,
     onError,
-    pendingAnalysisCompletionSignal,
     revisionProvenance,
     runCompletionSignal,
+    runs,
     scope,
+    task,
     updateBusy,
     workspace
   ]);
-
-  useEffect(() => {
-    if (
-      pendingAnalysisCompletionSignal !== null
-      && runCompletionSignal !== pendingAnalysisCompletionSignal
-    ) {
-      setPendingAnalysisCompletionSignal(null);
-    }
-  }, [pendingAnalysisCompletionSignal, runCompletionSignal]);
 
   useEffect(() => {
     const candidate = architectureUpdate.candidate;
@@ -520,8 +543,11 @@ export function ArchitectureView({
       const nextUpdate = await window.parallelCodex.beginSystemArchitectureUpdate(workspace);
       setArchitectureUpdate(nextUpdate);
       candidateStarted = true;
-      await onAnalyzeProject(mode);
-      setPendingAnalysisCompletionSignal(runCompletionSignal);
+      const candidateId = nextUpdate.candidate?.id;
+      if (!candidateId) {
+        throw new Error("Architecture candidate was not created");
+      }
+      await onAnalyzeProject(mode, candidateId);
     } catch (cause) {
       if (candidateStarted) {
         await window.parallelCodex.discardSystemArchitectureUpdate(workspace)
@@ -535,7 +561,7 @@ export function ArchitectureView({
     } finally {
       setGenerating(false);
     }
-  }, [onAnalyzeProject, onError, runCompletionSignal, workspace]);
+  }, [onAnalyzeProject, onError, workspace]);
   const applyCandidate = useCallback(async () => {
     setUpdateBusy(true);
     try {
@@ -581,7 +607,6 @@ export function ArchitectureView({
     ? pendingCandidate
     : null;
   const architectureGenerationRunning = generating
-    || pendingAnalysisCompletionSignal !== null
     || pendingCandidate?.state === "generating";
   const analysisDisabled = generationDisabled
     || architectureGenerationRunning

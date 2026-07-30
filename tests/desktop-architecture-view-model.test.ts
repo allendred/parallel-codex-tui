@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  architectureCandidateRecoveryDelay,
+  architectureCandidateSubmissionRun,
   architectureChangeCoverage,
   architectureCodeChanges,
   architectureDifference,
@@ -14,7 +16,12 @@ import {
   shouldFinalizeArchitectureCandidate,
   shouldAutomaticallyAnalyzeArchitecture
 } from "../apps/desktop/src/renderer/src/architecture-view-model.js";
-import type { ArchitectureModelSnapshot } from "../apps/desktop/src/shared/architecture.js";
+import {
+  architectureCandidateIdempotencyKey,
+  architectureCandidateSubmissionRoundId,
+  type ArchitectureCandidateSnapshot,
+  type ArchitectureModelSnapshot
+} from "../apps/desktop/src/shared/architecture.js";
 import type {
   DiffSource,
   TaskSnapshot
@@ -233,31 +240,85 @@ describe("desktop Architecture view model", () => {
     });
   });
 
-  it("finalizes a generating architecture candidate only after a new run completes", () => {
+  it("resumes candidate finalization from its persisted Supervisor round after restart", () => {
+    const candidate = generatingArchitectureCandidate("candidate-restart");
+    const completed = {
+      ...runView(
+        "run-architecture",
+        "completed",
+        "2026-07-28T01:05:00.000Z",
+        "2026-07-28T01:05:01.000Z"
+      ),
+      chat_round_id: candidate.submissionRoundId
+    };
     const ready = {
-      previousRunCompletionSignal: "run-1:completed:2026-07-28T01:00:00.000Z",
-      runCompletionSignal: "run-2:completed:2026-07-28T01:05:00.000Z",
-      candidateState: "generating" as const,
-      hasActiveRun: false
+      candidate,
+      runs: [completed],
+      previousRunCompletionSignal: null,
+      runCompletionSignal: architectureRunCompletionSignal([completed]),
+      hasActiveRun: false,
+      now: Date.parse("2026-07-28T01:05:02.000Z")
     };
 
+    expect(architectureCandidateIdempotencyKey(candidate.id)).toBe(
+      "architecture:candidate-restart"
+    );
+    expect(candidate.submissionRoundId).toBe(
+      architectureCandidateSubmissionRoundId(candidate.id)
+    );
+    expect(architectureCandidateSubmissionRun(candidate, [completed])?.run_id)
+      .toBe("run-architecture");
     expect(shouldFinalizeArchitectureCandidate(ready)).toBe(true);
     expect(shouldFinalizeArchitectureCandidate({
       ...ready,
-      previousRunCompletionSignal: null
-    })).toBe(false);
-    expect(shouldFinalizeArchitectureCandidate({
-      ...ready,
-      runCompletionSignal: ready.previousRunCompletionSignal
-    })).toBe(false);
-    expect(shouldFinalizeArchitectureCandidate({
-      ...ready,
-      candidateState: "ready"
-    })).toBe(false);
-    expect(shouldFinalizeArchitectureCandidate({
-      ...ready,
+      runs: [{ ...completed, status: "running", finished_at: null }],
       hasActiveRun: true
     })).toBe(false);
+    expect(shouldFinalizeArchitectureCandidate({
+      ...ready,
+      candidate: { ...candidate, state: "ready" }
+    })).toBe(false);
+  });
+
+  it("waits for the bound run and recovers orphaned or legacy candidates", () => {
+    const candidate = generatingArchitectureCandidate("candidate-orphan");
+    const unrelated = runView(
+      "run-unrelated",
+      "completed",
+      "2026-07-28T01:04:10.000Z",
+      "2026-07-28T01:04:11.000Z"
+    );
+    const createdAt = Date.parse(candidate.createdAt);
+    const waiting = {
+      candidate,
+      runs: [unrelated],
+      previousRunCompletionSignal: null,
+      runCompletionSignal: architectureRunCompletionSignal([unrelated]),
+      hasActiveRun: false,
+      now: createdAt + 30_000
+    };
+
+    expect(shouldFinalizeArchitectureCandidate(waiting)).toBe(false);
+    expect(architectureCandidateRecoveryDelay(
+      candidate,
+      [unrelated],
+      false,
+      createdAt + 30_000
+    )).toBe(30_000);
+    expect(shouldFinalizeArchitectureCandidate({
+      ...waiting,
+      now: createdAt + 60_000
+    })).toBe(true);
+
+    const legacyCandidate = {
+      ...candidate,
+      submissionRoundId: undefined
+    };
+    expect(shouldFinalizeArchitectureCandidate({
+      ...waiting,
+      candidate: legacyCandidate,
+      previousRunCompletionSignal: "run-old:completed:2026-07-28T01:03:00.000Z"
+    })).toBe(true);
   });
 
   it("attributes an architecture revision to its terminal run and latest Task turn", () => {
@@ -289,6 +350,17 @@ describe("desktop Architecture view model", () => {
     expect(architectureRevisionProvenance([
       runView("run-running", "running", "2026-07-28T01:04:00.000Z")
     ], task)).toBeNull();
+    const newer = runView(
+      "run-newer",
+      "failed",
+      "2026-07-28T01:05:00.000Z",
+      "2026-07-28T01:05:01.000Z"
+    );
+    expect(architectureRevisionProvenance(
+      [completed, newer],
+      task,
+      completed.run_id
+    )?.runId).toBe("run-architecture");
   });
 
   it("compares architecture revisions by stable node and view ids", () => {
@@ -680,6 +752,28 @@ function architectureSnapshot(
     diagnostics: [],
     sourceFiles: [],
     memory: null
+  };
+}
+
+function generatingArchitectureCandidate(id: string): ArchitectureCandidateSnapshot {
+  return {
+    version: 1,
+    id,
+    createdAt: "2026-07-28T01:04:00.000Z",
+    state: "generating",
+    submissionRoundId: architectureCandidateSubmissionRoundId(id),
+    baseRevision: 4,
+    sourceChanges: {
+      total: 0,
+      addedCount: 0,
+      removedCount: 0,
+      changedCount: 0,
+      added: [],
+      removed: [],
+      changed: [],
+      truncated: false
+    },
+    snapshot: null
   };
 }
 

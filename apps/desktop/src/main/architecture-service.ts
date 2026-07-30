@@ -34,19 +34,20 @@ import {
   type StoredArchitectureRollback,
   type StoredArchitectureSource
 } from "./architecture-update-store.js";
-import type {
-  ArchitectureCandidateSnapshot,
-  ArchitectureDiagnostic,
-  ArchitectureExecutionTask,
-  ArchitectureMemoryHistory,
-  ArchitectureModelSnapshot,
-  ArchitectureNodeContext,
-  ArchitectureRevisionProvenance,
-  ArchitectureRollbackSummary,
-  ArchitectureScope,
-  ArchitectureSourceChangeSummary,
-  ArchitectureUpdateState,
-  ArchitectureViewSummary
+import {
+  architectureCandidateSubmissionRoundId,
+  type ArchitectureCandidateSnapshot,
+  type ArchitectureDiagnostic,
+  type ArchitectureExecutionTask,
+  type ArchitectureMemoryHistory,
+  type ArchitectureModelSnapshot,
+  type ArchitectureNodeContext,
+  type ArchitectureRevisionProvenance,
+  type ArchitectureRollbackSummary,
+  type ArchitectureScope,
+  type ArchitectureSourceChangeSummary,
+  type ArchitectureUpdateState,
+  type ArchitectureViewSummary
 } from "../shared/architecture.js";
 import { bilingualArchitectureSummary } from "../shared/architecture-localization.js";
 
@@ -322,11 +323,13 @@ export class ArchitectureService {
         throw new Error("Review or discard the current architecture candidate first");
       }
       const memory = await loadArchitectureMemory(root);
+      const candidateId = randomUUID();
       const candidate: StoredArchitectureCandidate = {
         version: 1,
-        id: randomUUID(),
+        id: candidateId,
         createdAt: new Date().toISOString(),
         state: "generating",
+        submissionRoundId: architectureCandidateSubmissionRoundId(candidateId),
         baseRevision: memory?.record.revision ?? null,
         baselineSources: await readArchitectureSources(root)
       };
@@ -587,6 +590,9 @@ async function architectureCandidateSnapshot(
       id: candidate.id,
       createdAt: candidate.createdAt,
       state: "generating",
+      ...(candidate.submissionRoundId
+        ? { submissionRoundId: candidate.submissionRoundId }
+        : {}),
       baseRevision: candidate.baseRevision,
       sourceChanges,
       snapshot: null,
@@ -599,6 +605,9 @@ async function architectureCandidateSnapshot(
     id: candidate.id,
     createdAt: candidate.createdAt,
     state: snapshot.status === "ready" ? "ready" : "invalid",
+    ...(candidate.submissionRoundId
+      ? { submissionRoundId: candidate.submissionRoundId }
+      : {}),
     baseRevision: candidate.baseRevision,
     sourceChanges,
     snapshot,

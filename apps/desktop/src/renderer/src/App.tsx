@@ -68,11 +68,14 @@ import {
   subscribeWorkspace,
   updateRoleConfiguration
 } from "./api";
+import { architectureCandidateIdempotencyKey } from "../../shared/architecture.js";
 import { DiffViewer } from "./DiffViewer";
 import { diffSourceOptionLabel } from "./diff-source-presentation";
 import { ArchitectureView } from "./ArchitectureView";
 import { projectArchitectureDraftRequest } from "./architecture-draft";
 import {
+  architectureCandidateRecoveryDelay,
+  architectureCandidateSubmissionRun,
   architectureReviewAttention,
   architectureRevisionProvenance,
   architectureRunCompletionSignal,
@@ -217,6 +220,7 @@ export function App() {
     workspace: string | null;
     attention: ArchitectureReviewAttention | null;
   }>({ workspace: null, attention: null });
+  const [architectureProbeRevision, setArchitectureProbeRevision] = useState(0);
   const architectureProbeRequestRef = useRef(0);
   const architectureRunSignalRef = useRef<{
     workspace: string;
@@ -635,6 +639,7 @@ export function App() {
     const provenance = architectureRevisionProvenance(currentSnapshot.runs, task);
     const hasActiveRun = Boolean(newestActiveRun(currentSnapshot.runs));
     let active = true;
+    let recoveryTimer: number | null = null;
 
     void (async () => {
       let [nextSnapshot, nextUpdate] = await Promise.all([
@@ -647,28 +652,60 @@ export function App() {
       ]);
       if (!active || architectureProbeRequestRef.current !== request) return;
 
+      const candidateRun = architectureCandidateSubmissionRun(
+        nextUpdate.candidate,
+        currentSnapshot.runs
+      );
+      let finalizedCandidate = false;
       if (shouldFinalizeArchitectureCandidate({
+        candidate: nextUpdate.candidate,
+        runs: currentSnapshot.runs,
         previousRunCompletionSignal,
         runCompletionSignal: architectureCompletionSignal,
-        candidateState: nextUpdate.candidate?.state ?? null,
         hasActiveRun
       })) {
+        const candidateProvenance = candidateRun
+          ? architectureRevisionProvenance(
+              currentSnapshot.runs,
+              task,
+              candidateRun.run_id
+            )
+          : nextUpdate.candidate?.submissionRoundId
+            ? null
+            : provenance;
         nextUpdate = await window.parallelCodex.finalizeSystemArchitectureUpdate(
           currentWorkspace,
-          provenance ?? undefined
+          candidateProvenance ?? undefined
         );
         nextSnapshot = await window.parallelCodex.loadSystemArchitecture(
           currentWorkspace,
           false
         );
+        finalizedCandidate = true;
+      } else {
+        const recoveryDelay = architectureCandidateRecoveryDelay(
+          nextUpdate.candidate,
+          currentSnapshot.runs,
+          hasActiveRun
+        );
+        if (recoveryDelay !== null) {
+          recoveryTimer = window.setTimeout(() => {
+            setArchitectureProbeRevision((current) => current + 1);
+          }, Math.max(25, recoveryDelay));
+        }
       }
       if (!active || architectureProbeRequestRef.current !== request) return;
 
       const nextAttention = architectureReviewAttention(nextSnapshot, nextUpdate);
       updateArchitectureAttention(nextAttention);
       if (
-        previousRunCompletionSignal !== null
-        && previousRunCompletionSignal !== architectureCompletionSignal
+        (
+          finalizedCandidate
+          || (
+            previousRunCompletionSignal !== null
+            && previousRunCompletionSignal !== architectureCompletionSignal
+          )
+        )
         && nextAttention
         && nextAttention.kind !== "candidate-generating"
       ) {
@@ -682,8 +719,15 @@ export function App() {
 
     return () => {
       active = false;
+      if (recoveryTimer !== null) window.clearTimeout(recoveryTimer);
     };
-  }, [architectureCompletionSignal, t, updateArchitectureAttention, workspace]);
+  }, [
+    architectureCompletionSignal,
+    architectureProbeRevision,
+    t,
+    updateArchitectureAttention,
+    workspace
+  ]);
 
   if (loading && !snapshot && workspaces.length === 0) {
     return <Splash label={t("正在启动本地工作区")} />;
@@ -1579,7 +1623,7 @@ function TaskViewContent({
       <ArchitectureView
         workspace={workspace}
         task={task}
-        runCompletionSignal={architectureRunCompletionSignal(snapshot.runs)}
+        runs={snapshot.runs}
         revisionProvenance={architectureRevisionProvenance(snapshot.runs, task)}
         onReference={onReference}
         onAsk={onAskReference}
@@ -1590,11 +1634,13 @@ function TaskViewContent({
         }}
         onDraftRequest={onStarterRequest}
         onAttentionChange={onArchitectureAttentionChange}
-        onAnalyzeProject={async (mode) => {
+        onAnalyzeProject={async (mode, candidateId) => {
           await submitMessage(
             workspace,
             projectArchitectureDraftRequest(locale, mode),
-            null
+            null,
+            [],
+            architectureCandidateIdempotencyKey(candidateId)
           );
           onRefresh();
         }}

@@ -1,5 +1,5 @@
 import type {
-  ArchitectureCandidateState,
+  ArchitectureCandidateSnapshot,
   ArchitectureExecutionTask,
   ArchitectureMemorySummary,
   ArchitectureModelSnapshot,
@@ -93,6 +93,8 @@ export interface ArchitectureReviewAttention {
   count: number;
 }
 
+export const ARCHITECTURE_CANDIDATE_RECOVERY_GRACE_MS = 60_000;
+
 export function architectureScopeLabel(
   scope: ArchitectureScope,
   t: Translator = defaultTranslator
@@ -155,29 +157,73 @@ export function architectureReviewAttention(
     : null;
 }
 
+export function architectureCandidateSubmissionRun(
+  candidate: ArchitectureCandidateSnapshot | null,
+  runs: RunView[]
+): RunView | null {
+  if (!candidate?.submissionRoundId) return null;
+  return runs.find((run) => run.chat_round_id === candidate.submissionRoundId) ?? null;
+}
+
+export function architectureCandidateRecoveryDelay(
+  candidate: ArchitectureCandidateSnapshot | null,
+  runs: RunView[],
+  hasActiveRun: boolean,
+  now = Date.now()
+): number | null {
+  if (
+    candidate?.state !== "generating"
+    || hasActiveRun
+    || architectureCandidateSubmissionRun(candidate, runs)
+  ) {
+    return null;
+  }
+  return Math.max(
+    0,
+    Date.parse(candidate.createdAt) + ARCHITECTURE_CANDIDATE_RECOVERY_GRACE_MS - now
+  );
+}
+
 export function shouldFinalizeArchitectureCandidate({
+  candidate,
+  runs,
   previousRunCompletionSignal,
   runCompletionSignal,
-  candidateState,
-  hasActiveRun
+  hasActiveRun,
+  now = Date.now()
 }: {
+  candidate: ArchitectureCandidateSnapshot | null;
+  runs: RunView[];
   previousRunCompletionSignal: string | null;
   runCompletionSignal: string;
-  candidateState: ArchitectureCandidateState | null;
   hasActiveRun: boolean;
+  now?: number;
 }): boolean {
-  return candidateState === "generating"
-    && !hasActiveRun
+  if (candidate?.state !== "generating" || hasActiveRun) return false;
+  const submissionRun = architectureCandidateSubmissionRun(candidate, runs);
+  if (submissionRun) {
+    return ["completed", "failed", "cancelled"].includes(submissionRun.status);
+  }
+  if (
+    !candidate.submissionRoundId
     && previousRunCompletionSignal !== null
     && runCompletionSignal !== "none"
-    && previousRunCompletionSignal !== runCompletionSignal;
+    && previousRunCompletionSignal !== runCompletionSignal
+  ) {
+    return true;
+  }
+  return now - Date.parse(candidate.createdAt)
+    >= ARCHITECTURE_CANDIDATE_RECOVERY_GRACE_MS;
 }
 
 export function architectureRevisionProvenance(
   runs: RunView[],
-  task: TaskSnapshot | null
+  task: TaskSnapshot | null,
+  runId?: string
 ): ArchitectureRevisionProvenance | null {
-  const run = latestTerminalRun(runs);
+  const run = runId
+    ? runs.find((candidate) => candidate.run_id === runId) ?? null
+    : latestTerminalRun(runs);
   if (
     !run
     || !["completed", "failed", "cancelled"].includes(run.status)

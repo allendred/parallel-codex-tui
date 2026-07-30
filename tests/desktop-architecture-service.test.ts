@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ArchitectureService } from "../apps/desktop/src/main/architecture-service.js";
+import { architectureCandidateSubmissionRoundId } from "../apps/desktop/src/shared/architecture.js";
 import type { ArchitectureExecutionTask } from "../apps/desktop/src/shared/architecture.js";
 
 const executionTask: ArchitectureExecutionTask = {
@@ -325,6 +326,9 @@ describe("ArchitectureService", () => {
       },
       rollback: null
     });
+    expect(started.candidate?.submissionRoundId).toBe(
+      architectureCandidateSubmissionRoundId(started.candidate?.id ?? "")
+    );
 
     await writeFile(sourcePath, validSystemSource("Candidate boundary"), "utf8");
     const restarted = new ArchitectureService();

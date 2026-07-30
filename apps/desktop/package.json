@@ -1,6 +1,6 @@
 {
   "name": "parallel-codex-desktop",
-  "version": "0.4.9",
+  "version": "0.5.0",
   "description": "Desktop control center for Parallel Codex workspaces and agents.",
   "author": "allendred",
   "private": true,

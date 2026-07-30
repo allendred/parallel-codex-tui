@@ -154,12 +154,19 @@ export function submitMessage(
   workspace: string,
   request: string,
   taskId: string | null,
-  contextReferences: MessageContextReference[] = []
+  contextReferences: MessageContextReference[] = [],
+  idempotencyKey?: string
 ): Promise<unknown> {
   return window.parallelCodex.request({
     path: "/api/v1/messages",
     method: "POST",
-    body: { workspace, request, taskId, contextReferences }
+    body: {
+      workspace,
+      request,
+      taskId,
+      contextReferences,
+      ...(idempotencyKey ? { idempotencyKey } : {})
+    }
   });
 }
 
