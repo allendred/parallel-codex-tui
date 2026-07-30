@@ -46,29 +46,26 @@ import {
   localizedArchitectureText
 } from "../../shared/architecture-localization.js";
 import {
-  architectureCandidateRecoveryDelay,
-  architectureCandidateSubmissionRun,
   architectureChangeCoverage,
   architectureCodeChanges,
   architectureDifference,
   architectureImpactDiffSourceIds,
   architectureNodeImpact,
-  architectureReviewAttention,
-  architectureRevisionProvenance,
   architectureRunCompletionSignal,
   architectureScopeLabel,
   architectureReferenceForNode,
   executionArchitectureTask,
-  shouldFinalizeArchitectureCandidate,
   shouldAutomaticallyAnalyzeArchitecture,
   type ArchitectureChangeKind,
   type ArchitectureCodeChange,
   type ArchitectureDifference,
   type ArchitectureImpactNode,
   type ArchitectureNodeImpact,
-  type ArchitectureNodeChangeField,
-  type ArchitectureReviewAttention
+  type ArchitectureNodeChangeField
 } from "./architecture-view-model.js";
+import type {
+  ArchitectureRecoveryStatus
+} from "./architecture-recovery-controller.js";
 import {
   projectArchitectureCoverageDraftRequest,
   projectArchitectureDriftDraftRequest,
@@ -82,7 +79,7 @@ import type {
   RunView,
   TaskSnapshot
 } from "./types.js";
-import { useI18n, type Translator } from "./i18n.js";
+import { localizedToken, useI18n, type Translator } from "./i18n.js";
 
 type ArchitectureMemorySelection = "current" | `revision:${number}`;
 type ArchitectureOverview = "architecture" | "candidate" | "code" | "drift";
@@ -108,7 +105,9 @@ export function ArchitectureView({
   onDraftRequest,
   onAnalyzeProject,
   generationDisabled,
-  onAttentionChange,
+  recoveryStatus,
+  recoveryRevision,
+  onRetryRecovery,
   onError
 }: {
   workspace: string;
@@ -125,7 +124,9 @@ export function ArchitectureView({
     candidateId: string
   ) => Promise<void>;
   generationDisabled: boolean;
-  onAttentionChange: (attention: ArchitectureReviewAttention | null) => void;
+  recoveryStatus: ArchitectureRecoveryStatus;
+  recoveryRevision: number;
+  onRetryRecovery: () => void;
   onError: (message: string) => void;
 }) {
   const { locale, t } = useI18n();
@@ -146,7 +147,6 @@ export function ArchitectureView({
   const [loading, setLoading] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [updateBusy, setUpdateBusy] = useState(false);
-  const [candidateRecoveryRevision, setCandidateRecoveryRevision] = useState(0);
   const [comparison, setComparison] = useState<{
     key: string;
     difference: ArchitectureDifference;
@@ -154,21 +154,11 @@ export function ArchitectureView({
   const requestId = useRef(0);
   const lastAutomaticLoadSignal = useRef<string | null>(null);
   const lastRunCompletionSignal = useRef(runCompletionSignal);
-  const candidateRunCompletionSignal = useRef(runCompletionSignal);
+  const lastRecoveryRevision = useRef(recoveryRevision);
   const pendingRevisionProvenance = useRef<ArchitectureRevisionProvenance | null>(null);
   const lastPresentedCandidate = useRef<string | null>(null);
   const diagramApi = useRef<DiagramApi | null>(null);
   const executionTask = useMemo(() => executionArchitectureTask(task), [task]);
-
-  useEffect(() => {
-    if (
-      scope !== "system"
-      || (!snapshot && !architectureUpdate.candidate)
-    ) {
-      return;
-    }
-    onAttentionChange(architectureReviewAttention(snapshot, architectureUpdate));
-  }, [architectureUpdate, onAttentionChange, scope, snapshot]);
 
   const load = useCallback(async (
     refresh = false,
@@ -442,82 +432,12 @@ export function ArchitectureView({
   }, [comparedRevision, comparisonKey, previousRevision, scope, workspace]);
 
   useEffect(() => {
-    const recoveryDelay = architectureCandidateRecoveryDelay(
-      architectureUpdate.candidate,
-      runs,
-      generationDisabled
-    );
-    if (recoveryDelay === null) return;
-    const timer = window.setTimeout(() => {
-      setCandidateRecoveryRevision((current) => current + 1);
-    }, Math.max(25, recoveryDelay));
-    return () => window.clearTimeout(timer);
-  }, [architectureUpdate.candidate, generationDisabled, runs]);
-
-  useEffect(() => {
-    const candidate = architectureUpdate.candidate;
-    const previousRunCompletionSignal = candidateRunCompletionSignal.current;
-    candidateRunCompletionSignal.current = runCompletionSignal;
-    if (
-      scope !== "system"
-      || generating
-      || updateBusy
-      || loading
-      || generationDisabled
-      || !shouldFinalizeArchitectureCandidate({
-        candidate,
-        runs,
-        previousRunCompletionSignal,
-        runCompletionSignal,
-        hasActiveRun: generationDisabled
-      })
-    ) {
-      return;
+    if (lastRecoveryRevision.current === recoveryRevision) return;
+    lastRecoveryRevision.current = recoveryRevision;
+    if (scope === "system" && memorySelection === "current") {
+      void load(false);
     }
-    let active = true;
-    setUpdateBusy(true);
-    const submissionRun = architectureCandidateSubmissionRun(candidate, runs);
-    const provenance = submissionRun
-      ? architectureRevisionProvenance(runs, task, submissionRun.run_id)
-      : candidate?.submissionRoundId
-        ? null
-        : pendingRevisionProvenance.current ?? revisionProvenance;
-    pendingRevisionProvenance.current = null;
-    void window.parallelCodex.finalizeSystemArchitectureUpdate(
-      workspace,
-      provenance ?? undefined
-    )
-      .then(async (nextUpdate) => {
-        if (!active) return;
-        setArchitectureUpdate(nextUpdate);
-        setUpdateBusy(false);
-        await load(false);
-      })
-      .catch((cause) => {
-        if (active) {
-          setUpdateBusy(false);
-          onError(errorMessage(cause));
-        }
-      });
-    return () => {
-      active = false;
-    };
-  }, [
-    architectureUpdate.candidate,
-    candidateRecoveryRevision,
-    generating,
-    generationDisabled,
-    load,
-    loading,
-    onError,
-    revisionProvenance,
-    runCompletionSignal,
-    runs,
-    scope,
-    task,
-    updateBusy,
-    workspace
-  ]);
+  }, [load, memorySelection, recoveryRevision, scope]);
 
   useEffect(() => {
     const candidate = architectureUpdate.candidate;
@@ -542,6 +462,7 @@ export function ArchitectureView({
     try {
       const nextUpdate = await window.parallelCodex.beginSystemArchitectureUpdate(workspace);
       setArchitectureUpdate(nextUpdate);
+      onRetryRecovery();
       candidateStarted = true;
       const candidateId = nextUpdate.candidate?.id;
       if (!candidateId) {
@@ -556,12 +477,13 @@ export function ArchitectureView({
           await window.parallelCodex.loadSystemArchitectureUpdate(workspace)
             .catch(() => EMPTY_ARCHITECTURE_UPDATE)
         );
+        onRetryRecovery();
       }
       onError(errorMessage(cause));
     } finally {
       setGenerating(false);
     }
-  }, [onAnalyzeProject, onError, workspace]);
+  }, [onAnalyzeProject, onError, onRetryRecovery, workspace]);
   const applyCandidate = useCallback(async () => {
     setUpdateBusy(true);
     try {
@@ -569,12 +491,13 @@ export function ArchitectureView({
       setOverview("architecture");
       setSelectedNodeId(null);
       await load(false);
+      onRetryRecovery();
     } catch (cause) {
       onError(errorMessage(cause));
     } finally {
       setUpdateBusy(false);
     }
-  }, [load, onError, workspace]);
+  }, [load, onError, onRetryRecovery, workspace]);
   const discardCandidate = useCallback(async () => {
     setUpdateBusy(true);
     try {
@@ -582,12 +505,13 @@ export function ArchitectureView({
       setOverview("architecture");
       setSelectedNodeId(null);
       await load(false);
+      onRetryRecovery();
     } catch (cause) {
       onError(errorMessage(cause));
     } finally {
       setUpdateBusy(false);
     }
-  }, [load, onError, workspace]);
+  }, [load, onError, onRetryRecovery, workspace]);
   const rollbackArchitecture = useCallback(async () => {
     setUpdateBusy(true);
     try {
@@ -595,17 +519,23 @@ export function ArchitectureView({
       setOverview("architecture");
       setSelectedNodeId(null);
       await load(false);
+      onRetryRecovery();
     } catch (cause) {
       onError(errorMessage(cause));
     } finally {
       setUpdateBusy(false);
     }
-  }, [load, onError, workspace]);
+  }, [load, onError, onRetryRecovery, workspace]);
   const automaticAnalysisRequested = automaticallyAnalyzedWorkspaces.has(workspace);
   const pendingCandidate = architectureUpdate.candidate;
   const reviewCandidate = scope === "system" && memorySelection === "current"
     ? pendingCandidate
     : null;
+  const reviewRecoveryStatus = reviewCandidate
+    && recoveryStatus.workspace === workspace
+    && recoveryStatus.candidateId === reviewCandidate.id
+      ? recoveryStatus
+      : null;
   const architectureGenerationRunning = generating
     || pendingCandidate?.state === "generating";
   const analysisDisabled = generationDisabled
@@ -1021,6 +951,7 @@ export function ArchitectureView({
           memory={snapshot?.memory ?? null}
           candidate={reviewCandidate}
           candidateDifference={candidateDifference}
+          recoveryStatus={reviewRecoveryStatus}
           updateBusy={updateBusy}
           node={selectedNode}
           nodes={snapshot?.nodes ?? {}}
@@ -1093,6 +1024,7 @@ export function ArchitectureView({
           }}
           onApplyCandidate={() => void applyCandidate()}
           onDiscardCandidate={() => void discardCandidate()}
+          onRetryRecovery={onRetryRecovery}
         />
       </div>
     </section>
@@ -1104,6 +1036,7 @@ function ArchitectureDetails({
   memory,
   candidate,
   candidateDifference,
+  recoveryStatus,
   updateBusy,
   node,
   nodes,
@@ -1128,12 +1061,14 @@ function ArchitectureDetails({
   onPrepareImpactAnalysis,
   onPrepareCoverageUpdate,
   onApplyCandidate,
-  onDiscardCandidate
+  onDiscardCandidate,
+  onRetryRecovery
 }: {
   scope: ArchitectureScope;
   memory: ArchitectureMemorySummary | null;
   candidate: ArchitectureCandidateSnapshot | null;
   candidateDifference: ArchitectureDifference | null;
+  recoveryStatus: ArchitectureRecoveryStatus | null;
   updateBusy: boolean;
   node: ArchitectureNodeContext | null;
   nodes: ArchitectureModelSnapshot["nodes"];
@@ -1159,6 +1094,7 @@ function ArchitectureDetails({
   onPrepareCoverageUpdate: (changes: ArchitectureCodeChange[]) => void;
   onApplyCandidate: () => void;
   onDiscardCandidate: () => void;
+  onRetryRecovery: () => void;
 }) {
   const { t } = useI18n();
   if (!node) {
@@ -1170,9 +1106,11 @@ function ArchitectureDetails({
         <ArchitectureCandidateReview
           candidate={candidate}
           difference={candidateDifference}
+          recoveryStatus={recoveryStatus}
           busy={updateBusy}
           onApply={onApplyCandidate}
           onDiscard={onDiscardCandidate}
+          onRetryRecovery={onRetryRecovery}
         />
       );
     }
@@ -1316,15 +1254,19 @@ function ArchitectureDetails({
 function ArchitectureCandidateReview({
   candidate,
   difference,
+  recoveryStatus,
   busy,
   onApply,
-  onDiscard
+  onDiscard,
+  onRetryRecovery
 }: {
   candidate: ArchitectureCandidateSnapshot;
   difference: ArchitectureDifference | null;
+  recoveryStatus: ArchitectureRecoveryStatus | null;
   busy: boolean;
   onApply: () => void;
   onDiscard: () => void;
+  onRetryRecovery: () => void;
 }) {
   const { locale, t } = useI18n();
   const sourceEntries = [
@@ -1357,9 +1299,52 @@ function ArchitectureCandidateReview({
       </header>
 
       {candidate.state === "generating" ? (
-        <div className="architecture-candidate-state">
-          <LoaderCircle size={16} className="spin" aria-hidden="true" />
-          <span>{t("正式架构保持不变，任务完成后将在这里显示差异。")}</span>
+        <div className={`architecture-candidate-state ${recoveryStatus?.phase ?? ""}`}>
+          {recoveryStatus?.phase === "failed"
+            ? <AlertTriangle size={16} aria-hidden="true" />
+            : <LoaderCircle size={16} className="spin" aria-hidden="true" />}
+          <span>{architectureRecoveryLabel(recoveryStatus, t)}</span>
+          {recoveryStatus?.runId ? (
+            <small title={recoveryStatus.runId}>
+              {t("Run {id} · {status}", {
+                id: shortArchitectureRecoveryId(recoveryStatus.runId),
+                status: localizedToken(t, recoveryStatus.runStatus ?? "queued")
+              })}
+            </small>
+          ) : recoveryStatus?.submissionRoundId ? (
+            <small title={recoveryStatus.submissionRoundId}>
+              {t("轮次 {id}", {
+                id: shortArchitectureRecoveryId(recoveryStatus.submissionRoundId)
+              })}
+            </small>
+          ) : null}
+          {recoveryStatus?.phase === "waiting-grace" && recoveryStatus.retryAt ? (
+            <small>
+              {t("将在 {time} 自动检查", {
+                time: new Date(recoveryStatus.retryAt).toLocaleTimeString(locale, {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                  second: "2-digit"
+                })
+              })}
+            </small>
+          ) : null}
+          {recoveryStatus?.error ? (
+            <small className="architecture-recovery-error" title={recoveryStatus.error}>
+              {recoveryStatus.error}
+            </small>
+          ) : null}
+          {recoveryStatus?.phase === "failed"
+            || recoveryStatus?.phase === "waiting-grace" ? (
+              <button
+                type="button"
+                className="architecture-recovery-retry"
+                onClick={onRetryRecovery}
+              >
+                <RefreshCw size={12} aria-hidden="true" />
+                {t("重新检查")}
+              </button>
+            ) : null}
         </div>
       ) : (
         <>
@@ -1510,6 +1495,38 @@ function ArchitectureCandidateReview({
       ) : null}
     </aside>
   );
+}
+
+function architectureRecoveryLabel(
+  status: ArchitectureRecoveryStatus | null,
+  t: Translator
+): string {
+  switch (status?.phase) {
+    case "waiting-run":
+      return status.runStatus === "queued"
+        ? t("等待对应 Run 开始")
+        : status.runStatus === "cancelling"
+          ? t("等待对应 Run 停止")
+          : t("对应 Run 正在生成架构");
+    case "waiting-active-run":
+      return t("等待其他任务结束后整理候选");
+    case "waiting-grace":
+      return t("正在确认候选所属任务");
+    case "finalizing":
+      return t("正在整理架构候选");
+    case "review-ready":
+      return t("架构候选已可审阅");
+    case "failed":
+      return t("架构候选恢复失败");
+    default:
+      return t("正式架构保持不变，任务完成后将在这里显示差异。");
+  }
+}
+
+function shortArchitectureRecoveryId(value: string): string {
+  return value.length > 18
+    ? `${value.slice(0, 10)}…${value.slice(-5)}`
+    : value;
 }
 
 function ArchitectureDrift({

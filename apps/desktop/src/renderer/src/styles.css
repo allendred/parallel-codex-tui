@@ -277,6 +277,12 @@ html[data-platform="darwin"] .app-header { padding-left: 74px; }
 .architecture-candidate > header { gap: 3px; }
 .architecture-candidate > header small { color: var(--muted); font-size: 9px; }
 .architecture-candidate-state { display: flex; min-height: 110px; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--muted); font-size: 9px; line-height: 1.5; text-align: center; }
+.architecture-candidate-state > span { max-width: 260px; color: var(--text-soft); }
+.architecture-candidate-state > small { max-width: 100%; color: #77858a; font-family: var(--font-mono); font-size: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.architecture-candidate-state.failed { color: var(--red); }
+.architecture-candidate-state .architecture-recovery-error { max-width: 260px; color: #c88f91; white-space: normal; overflow-wrap: anywhere; }
+.architecture-recovery-retry { display: inline-flex; height: 27px; align-items: center; gap: 5px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 4px; background: #1b2022; color: var(--text-soft); font-family: var(--font-sans); font-size: 9px; cursor: pointer; }
+.architecture-recovery-retry:hover { border-color: #556166; background: #242a2d; color: var(--text); }
 .architecture-candidate-summary { display: flex; flex-direction: column; gap: 4px; padding: 8px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .architecture-candidate-summary h3, .architecture-candidate-diagnostics h3 { margin: 0; color: #7c898d; font-size: 9px; font-weight: 750; text-transform: uppercase; }
 .architecture-candidate-summary p { margin: 0; color: var(--text-soft); font-size: 9px; line-height: 1.45; }

@@ -74,14 +74,15 @@ import { diffSourceOptionLabel } from "./diff-source-presentation";
 import { ArchitectureView } from "./ArchitectureView";
 import { projectArchitectureDraftRequest } from "./architecture-draft";
 import {
-  architectureCandidateRecoveryDelay,
-  architectureCandidateSubmissionRun,
-  architectureReviewAttention,
   architectureRevisionProvenance,
-  architectureRunCompletionSignal,
-  shouldFinalizeArchitectureCandidate,
   type ArchitectureReviewAttention
 } from "./architecture-view-model";
+import {
+  type ArchitectureRecoveryStatus
+} from "./architecture-recovery-controller";
+import {
+  useArchitectureRecoveryController
+} from "./use-architecture-recovery-controller";
 import { ControlCenterDialog } from "./ControlCenterDialog";
 import { NativeTerminalView } from "./NativeTerminal";
 import { SessionManagerDialog } from "./SessionManagerDialog";
@@ -220,12 +221,6 @@ export function App() {
     workspace: string | null;
     attention: ArchitectureReviewAttention | null;
   }>({ workspace: null, attention: null });
-  const [architectureProbeRevision, setArchitectureProbeRevision] = useState(0);
-  const architectureProbeRequestRef = useRef(0);
-  const architectureRunSignalRef = useRef<{
-    workspace: string;
-    signal: string;
-  } | null>(null);
 
   const refreshWorkspaces = useCallback(async () => {
     const choices = await listWorkspaces();
@@ -594,7 +589,6 @@ export function App() {
   const activeTask = snapshot?.tasks.find((item) => item.id === snapshot.activeTaskId) ?? null;
   const recentTask = snapshot?.tasks.find((item) => item.id === recentTaskId && !item.archived_at) ?? null;
   const activeRun = newestActiveRun(snapshot?.runs ?? []);
-  const architectureCompletionSignal = architectureRunCompletionSignal(snapshot?.runs ?? []);
   const selectedWorker = task?.details.workers.find((worker) => worker.id === selectedWorkerId) ?? null;
   const storedWorkbench = workbenchRecord.workspace === workspace
     ? workbenchRecord.layout
@@ -622,112 +616,22 @@ export function App() {
     ));
   }, [workspace]);
 
-  useEffect(() => {
-    if (!workspace || !snapshot) return;
-    const currentWorkspace = workspace;
-    const currentSnapshot = snapshot;
-    const previousRunCompletionSignal =
-      architectureRunSignalRef.current?.workspace === currentWorkspace
-        ? architectureRunSignalRef.current.signal
-        : null;
-    architectureRunSignalRef.current = {
-      workspace: currentWorkspace,
-      signal: architectureCompletionSignal
-    };
-    const request = architectureProbeRequestRef.current + 1;
-    architectureProbeRequestRef.current = request;
-    const provenance = architectureRevisionProvenance(currentSnapshot.runs, task);
-    const hasActiveRun = Boolean(newestActiveRun(currentSnapshot.runs));
-    let active = true;
-    let recoveryTimer: number | null = null;
-
-    void (async () => {
-      let [nextSnapshot, nextUpdate] = await Promise.all([
-        window.parallelCodex.loadSystemArchitecture(
-          currentWorkspace,
-          false,
-          provenance ?? undefined
-        ),
-        window.parallelCodex.loadSystemArchitectureUpdate(currentWorkspace)
-      ]);
-      if (!active || architectureProbeRequestRef.current !== request) return;
-
-      const candidateRun = architectureCandidateSubmissionRun(
-        nextUpdate.candidate,
-        currentSnapshot.runs
-      );
-      let finalizedCandidate = false;
-      if (shouldFinalizeArchitectureCandidate({
-        candidate: nextUpdate.candidate,
-        runs: currentSnapshot.runs,
-        previousRunCompletionSignal,
-        runCompletionSignal: architectureCompletionSignal,
-        hasActiveRun
-      })) {
-        const candidateProvenance = candidateRun
-          ? architectureRevisionProvenance(
-              currentSnapshot.runs,
-              task,
-              candidateRun.run_id
-            )
-          : nextUpdate.candidate?.submissionRoundId
-            ? null
-            : provenance;
-        nextUpdate = await window.parallelCodex.finalizeSystemArchitectureUpdate(
-          currentWorkspace,
-          candidateProvenance ?? undefined
-        );
-        nextSnapshot = await window.parallelCodex.loadSystemArchitecture(
-          currentWorkspace,
-          false
-        );
-        finalizedCandidate = true;
-      } else {
-        const recoveryDelay = architectureCandidateRecoveryDelay(
-          nextUpdate.candidate,
-          currentSnapshot.runs,
-          hasActiveRun
-        );
-        if (recoveryDelay !== null) {
-          recoveryTimer = window.setTimeout(() => {
-            setArchitectureProbeRevision((current) => current + 1);
-          }, Math.max(25, recoveryDelay));
-        }
-      }
-      if (!active || architectureProbeRequestRef.current !== request) return;
-
-      const nextAttention = architectureReviewAttention(nextSnapshot, nextUpdate);
-      updateArchitectureAttention(nextAttention);
-      if (
-        (
-          finalizedCandidate
-          || (
-            previousRunCompletionSignal !== null
-            && previousRunCompletionSignal !== architectureCompletionSignal
-          )
-        )
-        && nextAttention
-        && nextAttention.kind !== "candidate-generating"
-      ) {
-        const message = t("任务结束，工程架构需要审阅。");
-        setNotice(message);
-        window.setTimeout(() => {
-          setNotice((current) => current === message ? null : current);
-        }, 2400);
-      }
-    })().catch(() => undefined);
-
-    return () => {
-      active = false;
-      if (recoveryTimer !== null) window.clearTimeout(recoveryTimer);
-    };
-  }, [
-    architectureCompletionSignal,
-    architectureProbeRevision,
-    t,
-    updateArchitectureAttention,
-    workspace
-  ]);
+  const notifyArchitectureReviewReady = useCallback(() => {
+    const message = t("任务结束，工程架构需要审阅。");
+    setNotice(message);
+    window.setTimeout(() => {
+      setNotice((current) => current === message ? null : current);
+    }, 2400);
+  }, [t]);
+  const architectureRecovery = useArchitectureRecoveryController({
+    workspace,
+    runs: snapshot?.runs ?? [],
+    task,
+    hasActiveRun: Boolean(activeRun),
+    onAttentionChange: updateArchitectureAttention,
+    onReviewReady: notifyArchitectureReviewReady,
+    onError: setError
+  });
 
   if (loading && !snapshot && workspaces.length === 0) {
     return <Splash label={t("正在启动本地工作区")} />;
@@ -820,7 +724,9 @@ export function App() {
                 onReference={referenceInChat}
                 onAskReference={askWithContext}
                 onOpenView={changePrimaryView}
-                onArchitectureAttentionChange={updateArchitectureAttention}
+                architectureRecoveryStatus={architectureRecovery.status}
+                architectureRecoveryRevision={architectureRecovery.revision}
+                onRetryArchitectureRecovery={architectureRecovery.retry}
               />
             )}
             inspector={(
@@ -858,7 +764,9 @@ export function App() {
                   onReference={referenceInChat}
                   onAskReference={askWithContext}
                   onOpenView={changePrimaryView}
-                  onArchitectureAttentionChange={updateArchitectureAttention}
+                  architectureRecoveryStatus={architectureRecovery.status}
+                  architectureRecoveryRevision={architectureRecovery.revision}
+                  onRetryArchitectureRecovery={architectureRecovery.retry}
                 />
               </InspectorPane>
             )}
@@ -1563,7 +1471,9 @@ function TaskViewContent({
   onReference,
   onAskReference,
   onOpenView,
-  onArchitectureAttentionChange
+  architectureRecoveryStatus,
+  architectureRecoveryRevision,
+  onRetryArchitectureRecovery
 }: {
   view: View;
   workspace: string;
@@ -1585,9 +1495,9 @@ function TaskViewContent({
   onReference: (reference: MessageContextReference, sourceView?: InspectorView) => void;
   onAskReference: (reference: MessageContextReference) => void;
   onOpenView: (view: View) => void;
-  onArchitectureAttentionChange: (
-    attention: ArchitectureReviewAttention | null
-  ) => void;
+  architectureRecoveryStatus: ArchitectureRecoveryStatus;
+  architectureRecoveryRevision: number;
+  onRetryArchitectureRecovery: () => void;
 }) {
   const { locale, t } = useI18n();
   const retryCurrentTask = async () => {
@@ -1633,7 +1543,9 @@ function TaskViewContent({
           onOpenView("workers");
         }}
         onDraftRequest={onStarterRequest}
-        onAttentionChange={onArchitectureAttentionChange}
+        recoveryStatus={architectureRecoveryStatus}
+        recoveryRevision={architectureRecoveryRevision}
+        onRetryRecovery={onRetryArchitectureRecovery}
         onAnalyzeProject={async (mode, candidateId) => {
           await submitMessage(
             workspace,

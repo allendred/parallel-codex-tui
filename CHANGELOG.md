@@ -2,6 +2,32 @@
 
 All notable changes to Parallel Codex are documented here.
 
+## [0.5.1] - 2026-07-30
+
+### Added
+
+- The Architecture candidate panel now shows its matching Run or submission
+  round, the current recovery reason, the next orphan check, and an explicit
+  retry action in both Chinese and English.
+- Recovery coverage now includes real `ArchitectureService` restart,
+  concurrent probes, active unrelated work, orphan grace, and corrupt
+  candidate state.
+
+### Changed
+
+- Architecture candidate recovery is owned by one serialized controller.
+  `ArchitectureView` observes and refreshes recovery state but can no longer
+  finalize a candidate itself.
+- Recovery failures are surfaced in the global error flow and candidate panel
+  instead of being silently ignored.
+
+### Validation
+
+- 1,620 deterministic tests pass and 2 opt-in tests remain skipped.
+- CLI and Desktop type checks and production builds pass.
+- An isolated Desktop run verified the bilingual recovery reason, persisted
+  round identifier, scheduled check, retry action, and narrow-window layout.
+
 ## [0.5.0] - 2026-07-30
 
 ### Added
@@ -61,5 +87,6 @@ All notable changes to Parallel Codex are documented here.
 - An isolated Desktop workspace was used to verify the bilingual Architecture
   review badge and drift entry end to end.
 
+[0.5.1]: https://github.com/allendred/parallel-codex-tui/releases/tag/v0.5.1
 [0.5.0]: https://github.com/allendred/parallel-codex-tui/releases/tag/v0.5.0
 [0.4.9]: https://github.com/allendred/parallel-codex-tui/releases/tag/v0.4.9

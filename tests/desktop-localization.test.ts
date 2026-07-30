@@ -53,8 +53,16 @@ describe("desktop Chinese interface", () => {
   });
 
   it("uses Chinese labels in supporting desktop views", async () => {
-    const [architecture, controlCenter, sessions, diff, terminal] = await Promise.all([
+    const [
+      architecture,
+      recoveryController,
+      controlCenter,
+      sessions,
+      diff,
+      terminal
+    ] = await Promise.all([
       rendererSource("ArchitectureView.tsx"),
+      rendererSource("architecture-recovery-controller.ts"),
       rendererSource("ControlCenterDialog.tsx"),
       rendererSource("SessionManagerDialog.tsx"),
       rendererSource("DiffViewer.tsx"),
@@ -68,7 +76,10 @@ describe("desktop Chinese interface", () => {
     expect(architecture).toContain('t("返回当前架构")');
     expect(architecture).toContain("loadSystemArchitectureRevision");
     expect(architecture).toContain("beginSystemArchitectureUpdate");
-    expect(architecture).toContain("finalizeSystemArchitectureUpdate");
+    expect(architecture).not.toContain("finalizeSystemArchitectureUpdate");
+    expect(recoveryController).toContain("api.finalizeSystemArchitectureUpdate");
+    expect(architecture).toContain('t("架构候选恢复失败")');
+    expect(architecture).toContain('t("重新检查")');
     expect(architecture).toContain('t("确认应用")');
     expect(architecture).toContain('t("放弃候选")');
     expect(architecture).toContain('t("撤销更新")');
